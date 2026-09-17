@@ -1,0 +1,91 @@
+# ==============================================================================
+# Git Ignore for Python, AWS CDK, Jupyter Notebooks, and Environment Secrets
+# ==============================================================================
+
+# --- Secrets & Credentials ---
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.pkcs12
+*.pfx
+*.p12
+credentials
+aws_credentials
+.aws/
+
+# --- Virtual Environments ---
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+.uv/
+
+# --- Byte-compiled / optimized / DLL files ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# --- Testing & Coverage ---
+.pytest_cache/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.log
+htmlcov/
+.tox/
+.nox/
+
+# --- AWS CDK Build Artifacts ---
+cdk.out/
+.cdk.staging/
+cdk.context.json
+*.asset.*
+
+# --- Jupyter Notebook Checkpoints & Data ---
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# --- Distribution / Packaging ---
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# --- IDEs and Text Editors ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+
+# --- OS Specific Files ---
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+[Dd]esktop.ini
