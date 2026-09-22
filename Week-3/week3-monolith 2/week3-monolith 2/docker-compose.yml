@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:15
+    container_name: monolith-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: localpassword
+      POSTGRES_DB: monolithdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
