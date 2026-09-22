@@ -25,7 +25,7 @@ import statistics
 
 import boto3
 
-QUOTES_TABLE = os.environ.get("QUOTES_TABLE")
+QUOTES_TABLE = os.environ.get("QUOTES_TABLE", "Week2ShippingEstimatorStack-QuotesTable820F70F6-6K6YTC8P3R94")
 ITERATIONS = 50
 
 
