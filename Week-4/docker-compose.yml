@@ -1,0 +1,126 @@
+version: "3.9"
+
+# INFO7375 Week 4 - Local Development Stack
+# ------------------------------------------
+# Runs all three microservices locally with a shared Postgres database.
+# No AWS account needed. No cost. Instant restart on code changes.
+#
+# Usage:
+#   docker compose up --build          # start everything
+#   docker compose up --build -d       # start in background
+#   docker compose logs -f             # tail all logs
+#   docker compose logs -f order       # tail one service
+#   docker compose stop payment        # simulate payment outage (Scenario A)
+#   docker compose start payment       # restore payment service
+#   docker compose down -v             # stop and delete all data
+#
+# Endpoints (same as AWS deployment):
+#   OrderService:   http://localhost:8000
+#   PaymentService: http://localhost:8001  (internal - but exposed for testing)
+#   ShippingService:http://localhost:8002  (internal - but exposed for testing)
+#
+# Health checks:
+#   curl http://localhost:8000/health   # aggregates all downstream health
+#   curl http://localhost:8001/health
+#   curl http://localhost:8002/health
+
+services:
+
+  # -- PostgreSQL (shared database - same as AWS RDS in Week 4) -------------
+  postgres:
+    image: postgres:15
+    container_name: week4-postgres
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: localpassword
+      POSTGRES_DB: microservicesdb
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appuser -d microservicesdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # -- PaymentService (stateless - no DB dependency) -------------------------
+  payment:
+    build:
+      context: ./services/payment_service
+      dockerfile: Dockerfile
+    container_name: week4-payment
+    ports:
+      - "8001:8001"
+    environment:
+      PORT: "8001"
+      LOG_LEVEL: INFO
+      PAYMENT_STUB_FAIL_RATE: "0"       # set to 0.2 for Scenario D
+      PAYMENT_STUB_LATENCY_MS: "50"
+      # Disable X-Ray in local mode (no AWS credentials needed)
+      AWS_XRAY_SDK_ENABLED: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # -- ShippingService (stateless - no DB dependency) ------------------------
+  shipping:
+    build:
+      context: ./services/shipping_service
+      dockerfile: Dockerfile
+    container_name: week4-shipping
+    ports:
+      - "8002:8002"
+    environment:
+      PORT: "8002"
+      LOG_LEVEL: INFO
+      SHIPPING_LATENCY_MS: "10"         # set to 3000 for Scenario B
+      AWS_XRAY_SDK_ENABLED: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # -- OrderService (owns DB, calls payment + shipping) ----------------------
+  order:
+    build:
+      context: ./services/order_service
+      dockerfile: Dockerfile
+    container_name: week4-order
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      LOG_LEVEL: INFO
+      DB_POOL_SIZE: "20"
+      DB_POOL_MAX_OVERFLOW: "5"
+      # In local mode, services find each other by container name
+      PAYMENT_SERVICE_URL: "http://payment:8001"
+      SHIPPING_SERVICE_URL: "http://shipping:8002"
+      PAYMENT_TIMEOUT_S: "5.0"
+      SHIPPING_TIMEOUT_S: "3.0"
+      AWS_XRAY_SDK_ENABLED: "false"
+      # Local DB credentials (matches postgres service above)
+      DB_SECRET: '{"username":"appuser","password":"localpassword","host":"postgres","port":5432,"dbname":"microservicesdb"}'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      payment:
+        condition: service_healthy
+      shipping:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  pgdata:
+    name: week4-pgdata
