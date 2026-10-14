@@ -324,6 +324,9 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
         log.error("shipping_service_timeout", extra={"order_id": order_id})
         raise HTTPException(status_code=504,
                             detail="ShippingService timeout - try again")
+    except httpx.ConnectError:
+        log.error("shipping_service_unreachable", extra={"order_id": order_id})
+        raise HTTPException(status_code=502, detail="ShippingService unreachable")
     except httpx.HTTPStatusError as e:
         log.error("shipping_service_error", extra={"order_id": order_id,
                                                     "status": e.response.status_code})
@@ -344,6 +347,9 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
         log.error("payment_service_timeout", extra={"order_id": order_id})
         raise HTTPException(status_code=504,
                             detail="PaymentService timeout - try again")
+    except httpx.ConnectError:
+        log.error("payment_service_unreachable", extra={"order_id": order_id})
+        raise HTTPException(status_code=502, detail="PaymentService unreachable")
 
     if pay_resp.status_code == 402:
         raise HTTPException(status_code=402, detail="Payment failed")

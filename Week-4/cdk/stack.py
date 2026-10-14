@@ -205,11 +205,17 @@ class MicroservicesStack(cdk.Stack):
                 memory_reservation_mib=32,
             )
 
+            # Map service names to their directory names
+            service_dirs = {
+                "PaymentService":  "payment_service",
+                "ShippingService": "shipping_service",
+                "OrderService":    "order_service",
+            }
             # Main app container
             container = task_def.add_container(
                 name,
                 image=ecs.ContainerImage.from_asset(
-                    f"../services/{name.lower().replace('-', '_')}"
+                    f"../services/{service_dirs[name]}"
                 ),
                 essential=True,
                 port_mappings=[ecs.PortMapping(container_port=port)],
@@ -279,7 +285,7 @@ class MicroservicesStack(cdk.Stack):
             cpu=256,
             memory=512,
             environment={
-                "PAYMENT_STUB_FAIL_RATE": "0",      # set to 0.2 for Scenario D
+                "PAYMENT_STUB_FAIL_RATE": "0",
                 "PAYMENT_STUB_LATENCY_MS": "50",
             },
         )
@@ -306,6 +312,9 @@ class MicroservicesStack(cdk.Stack):
             port=8002,
             cpu=256,
             memory=512,
+            environment={
+                "SHIPPING_LATENCY_MS": "10",        # 10ms baseline (fast)
+            },
         )
 
         shipping_tg = elbv2.ApplicationTargetGroup(
@@ -327,11 +336,13 @@ class MicroservicesStack(cdk.Stack):
         internal_alb.add_listener(
             "PaymentListener",
             port=8001,
+            protocol=elbv2.ApplicationProtocol.HTTP,
             default_target_groups=[payment_tg],
         )
         internal_alb.add_listener(
             "ShippingListener",
             port=8002,
+            protocol=elbv2.ApplicationProtocol.HTTP,
             default_target_groups=[shipping_tg],
         )
 
@@ -344,6 +355,7 @@ class MicroservicesStack(cdk.Stack):
             environment={
                 "PAYMENT_SERVICE_URL": f"http://{internal_alb.load_balancer_dns_name}:8001",
                 "SHIPPING_SERVICE_URL": f"http://{internal_alb.load_balancer_dns_name}:8002",
+                "SHIPPING_TIMEOUT_S": "3.0",          # 3s reasonable timeout
                 "DB_POOL_SIZE": "20",
                 "DB_POOL_MAX_OVERFLOW": "5",
             },
@@ -369,7 +381,7 @@ class MicroservicesStack(cdk.Stack):
         # -- Public ALB for OrderService ---------------------------------
         public_alb_sg = ec2.SecurityGroup(
             self, "PublicAlbSg", vpc=vpc,
-            description="Public ALB: internet → OrderService",
+            description="Public ALB internet to OrderService",
             allow_all_outbound=True,
         )
         public_alb_sg.add_ingress_rule(
