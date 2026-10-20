@@ -4,7 +4,7 @@ from sqlalchemy import create_engine, text
 TABLE = 'week6-inventory'
 db = boto3.resource('dynamodb').Table(TABLE)
 s = json.loads(os.environ['AURORA_SECRET'])
-e = create_engine('postgresql://{}:{}@{}:{}/{}'.format(
+e = create_engine('postgresql+psycopg2://{}:{}@{}:{}/{}'.format(
     s['username'],s['password'],s['host'],s['port'],s['dbname']))
 
 products = [r['product_id'] for r in db.scan(Limit=200)['Items']]

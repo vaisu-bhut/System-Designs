@@ -95,7 +95,7 @@ INVENTORY_TIMEOUT_S   = float(os.getenv("INVENTORY_TIMEOUT_S", "2.0"))
 
 # -- Aurora PostgreSQL -------------------------------------------------------
 aurora_secret = json.loads(os.environ.get("AURORA_SECRET", "{}"))
-DATABASE_URL = "postgresql://{}:{}@{}:{}/{}".format(
+DATABASE_URL = "postgresql+psycopg2://{}:{}@{}:{}/{}".format(
     aurora_secret.get("username", "appuser"),
     aurora_secret.get("password", ""),
     aurora_secret.get("host", "localhost"),

@@ -2,7 +2,7 @@ import os, json, uuid
 from sqlalchemy import create_engine, text
 
 s = json.loads(os.environ['AURORA_SECRET'])
-e = create_engine('postgresql://{}:{}@{}:{}/{}'.format(
+e = create_engine('postgresql+psycopg2://{}:{}@{}:{}/{}'.format(
     s['username'],s['password'],s['host'],s['port'],s['dbname']))
 
 with e.begin() as c:
