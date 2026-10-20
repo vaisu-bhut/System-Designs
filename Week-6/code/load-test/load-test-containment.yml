@@ -1,0 +1,63 @@
+# INFO7375 Week 6 - Containment Load Test (20 arrivals/second)
+# Use this for Break Scenarios A, B, C, D.
+# Keeps load below connection pool saturation threshold.
+# See load-test.yml header for full explanation.
+
+config:
+  target: "http://Week6D-Publi-OJmtiP4KIQMs-1995631757.us-east-1.elb.amazonaws.com"
+  phases:
+    - name: "Warm-up"
+      duration: 60
+      arrivalRate: 5
+    - name: "Ramp"
+      duration: 120
+      arrivalRate: 5
+      rampTo: 20
+    - name: "Peak load"
+      duration: 300
+      arrivalRate: 20
+    - name: "Ramp down"
+      duration: 60
+      arrivalRate: 20
+      rampTo: 5
+  payload:
+    path: "./payload.csv"
+    skipHeader: true
+    fields:
+      - "user_id"
+      - "product_id"
+
+scenarios:
+  - name: "Browse products"
+    weight: 70
+    flow:
+      - get:
+          url: "/products/"
+      - get:
+          url: "/products/?offset=20"
+      - get:
+          url: "/products/?offset=40"
+
+  - name: "Get single product"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/{{ product_id }}"
+
+  - name: "Place order"
+    weight: 18
+    flow:
+      - post:
+          url: "/orders/"
+          json:
+            user_id: "{{ user_id }}"
+            items:
+              - product_id: "{{ product_id }}"
+                quantity: 1
+            shipping_method: "flat_rate"
+
+  - name: "Health check"
+    weight: 2
+    flow:
+      - get:
+          url: "/health"

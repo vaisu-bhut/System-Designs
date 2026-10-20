@@ -1,0 +1,76 @@
+# INFO7375 Week 6 - Artillery Load Test
+# Same scenario structure as Weeks 3 and 4 for direct comparison.
+# Same weights, same phases.
+#
+# New in Week 6:
+#   - Products are served by InventoryService (DynamoDB) via Redis cache
+#   - Orders decrement DynamoDB stock via InventoryService
+#   - Cache hit rate visible in CloudWatch Redis panel
+#
+# Before running:
+#   Replace Week6D-Publi-HFRne5TjTHLV-1831355270.us-east-1.elb.amazonaws.com with PublicAlbDns from cdk deploy
+#   Make sure payload.csv has valid user_ids and product_ids
+#   (product_ids must exist in DynamoDB, user_ids in Aurora)
+#
+# Run:
+#   artillery run load-test.yml --output baseline.json
+#   artillery report baseline.json
+
+config:
+  target: "http://PUBLIC_ALB_DNS_HERE"
+  phases:
+    - name: "Warm-up"
+      duration: 60
+      arrivalRate: 5
+    - name: "Ramp"
+      duration: 120
+      arrivalRate: 5
+      rampTo: 100
+    - name: "Peak load"
+      duration: 300
+      arrivalRate: 100
+    - name: "Ramp down"
+      duration: 60
+      arrivalRate: 100
+      rampTo: 5
+  payload:
+    path: "./payload.csv"
+    skipHeader: true
+    fields:
+      - "user_id"
+      - "product_id"
+
+scenarios:
+  - name: "Browse products"
+    weight: 70
+    flow:
+      - get:
+          url: "/products/"
+      - get:
+          url: "/products/?offset=20"
+      - get:
+          url: "/products/?offset=40"
+
+  - name: "Get single product"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/{{ product_id }}"
+
+  - name: "Place order"
+    weight: 18
+    flow:
+      - post:
+          url: "/orders/"
+          json:
+            user_id: "{{ user_id }}"
+            items:
+              - product_id: "{{ product_id }}"
+                quantity: 1
+            shipping_method: "flat_rate"
+
+  - name: "Health check"
+    weight: 2
+    flow:
+      - get:
+          url: "/health"
