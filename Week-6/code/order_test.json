@@ -1,1 +1,10 @@
-{"user_id": "acc018a9-b2ef-48f4-a362-2f85d35ee1a8", "items": [{"product_id": "f27061af-a4aa-42da-9187-3f552d9f4405", "quantity": 1}], "shipping_method": "flat_rate"}
+{
+  "user_id": "00000000-0000-0000-0000-000000000001",
+  "items": [
+    {
+      "product_id": "f02a3b98-a052-4a10-ba35-75e62e393556",
+      "quantity": 1
+    }
+  ],
+  "shipping_method": "flat_rate"
+}

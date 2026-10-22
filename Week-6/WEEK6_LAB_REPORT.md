@@ -3,8 +3,8 @@
 
 **Author:** Rutuja  
 **Course:** INFO 7375 Systems Design  
-**Date:** October 20, 2026  
-**Status:** Local Phase Complete | Ready for AWS Phase  
+**Date:** October 22, 2026  
+**Status:** Local Phase Complete | AWS Phase Complete  
 
 ---
 
@@ -219,22 +219,197 @@ During local development, three critical engineering fixes were implemented:
 
 ---
 
-## 5. Roadmap for Thursday (AWS Phase)
+## 5. AWS Cloud Deployment & Live Cloud Verification
 
-With all local logic, data models, seeding, and caching mechanics fully verified, Thursday's session will execute the cloud-scale evaluation:
+The cloud infrastructure was deployed to AWS `us-east-1` using AWS CDK, establishing a fully managed multi-tier topology:
+* **Aurora PostgreSQL Cluster:** Multi-AZ with 1 Writer (`db.t3.medium`) and 1 Reader Replica (`db.t3.medium`) dedicated to `OrderService`.
+* **Amazon ElastiCache for Redis:** External memory cache (`cache.t3.micro`) shared across all ECS task instances.
+* **Amazon DynamoDB:** NoSQL storage (`week6-inventory`) dedicated to `InventoryService` for atomic stock management.
+* **4 ECS Fargate Microservices:** `OrderService` (:8000), `InventoryService` (:8003), `PaymentService` (:8001), and `ShippingService` (:8002).
 
-1. **AWS Infrastructure Deployment:** Run `cdk deploy` in `week6-data-storage/cdk/` to provision:
-   * Multi-AZ Aurora PostgreSQL cluster (1 Writer, 1 Reader replica).
-   * Amazon ElastiCache for Redis cluster.
-   * Amazon DynamoDB table (`week6-inventory`).
-   * 4 ECS Fargate services behind Public & Internal ALBs.
-2. **AWS Storage Seeding:** Seed 1,000 products into AWS DynamoDB and 500 users into AWS Aurora.
-3. **Artillery Baseline Load Testing:** Run `artillery run load-test.yml` against the AWS Public ALB and monitor the CloudWatch dashboard:
-   * Verify **Redis Cache Hit Rate** climbs above **90%+**.
-   * Verify **Aurora Replica Lag** stays low (4–28 ms baseline).
-4. **Cloud Break Scenarios:**
-   * **Scenario A:** Rolling ECS task restart to observe flat Aurora CPU and persistent Redis hit rates.
-   * **Scenario B:** Observe the cross-service consistency gap between DynamoDB stock decrements and Aurora order insertions.
-   * **Scenario C:** Trigger a write spike on the Aurora writer to measure reader replica lag in CloudWatch.
-   * **Scenario D:** Switch DynamoDB to provisioned capacity (5 WCU) to induce `ProvisionedThroughputExceededException` and observe exponential backoff retries.
-5. **Immediate Cloud Teardown:** Execute `cdk destroy` to eliminate running costs.
+---
+
+### Step 1: AWS Infrastructure Provisioning (`cdk deploy`)
+The CloudFormation deployment completed cleanly in 322 seconds, synthesizing the VPC, subnets, ALBs, ECS tasks, and managed databases:
+
+![AWS Deployment Output](SS/AWSdeploy.png)
+
+```
+Outputs:
+Week6DataStorageStack.PublicAlbDns = Week6D-Publi-gTEz6HOJsV89-513809138.us-east-1.elb.amazonaws.com
+Week6DataStorageStack.InternalAlbDns = internal-Week6D-Inter-x2JNwnVOrb4A-508907516.us-east-1.elb.amazonaws.com
+Week6DataStorageStack.AuroraWriterEndpoint = week6datastoragestack-auroracluster23d869c0-6efrpiwsbeml.cluster-c014iksk2vx8.us-east-1.rds.amazonaws.com
+Week6DataStorageStack.AuroraReaderEndpoint = week6datastoragestack-auroracluster23d869c0-6efrpiwsbeml.cluster-ro-c014iksk2vx8.us-east-1.rds.amazonaws.com
+Week6DataStorageStack.RedisEndpoint = week6-redis.fhct2b.0001.use1.cache.amazonaws.com
+Week6DataStorageStack.InventoryTableName = week6-inventory
+Week6DataStorageStack.ClusterName = info7375-week6
+```
+
+---
+
+### Step 2: Cloud Polyglot Storage Seeding
+
+#### 2.1 Seed DynamoDB (1,000 Products)
+Executed `scripts/seed_dynamo.py` against the active AWS DynamoDB table `week6-inventory`, populating 1,000 items with initial `stock_count = 500`:
+
+![AWS DynamoDB Seed Output](SS/AWSsed.png)
+
+#### 2.2 Seed Aurora PostgreSQL (500 Users)
+Because Aurora PostgreSQL resides in private VPC subnets with no public internet ingress, user seeding was executed directly inside the running `OrderService` ECS container using AWS ECS Exec:
+
+![AWS Aurora Seed Output](SS/AWSsed2.png)
+
+---
+
+### Step 3: Demand-Driven Caching Validation on AWS
+
+To verify that the ElastiCache Redis layer functions as an active caching proxy in AWS, an uncached product was queried sequentially through the Public ALB, and internal metrics were checked via `/health`:
+
+1. **Initial Baseline:** Health check confirms initial state: `"hits": 3, "misses": 5`.
+2. **First Query (Cache Miss):** Requesting product `eb8532a1-2ab1-4b3b-b6b8-f88ad5d4e0cc` resulted in a cache miss. `OrderService` queried `InventoryService` over the internal ALB, retrieved the product from DynamoDB, returned it to the client, and cached it in Redis.
+   * `/health` verified: **`"misses"` incremented from 5 to 6** (`hits` remained 3).
+3. **Second Query (Cache Hit):** Requesting the identical product immediately returned straight out of ElastiCache Redis RAM without touching DynamoDB.
+   * `/health` verified: **`"hits"` incremented from 3 to 4** (`misses` remained 6).
+
+![AWS Cache Miss vs Hit Timing](SS/CacheAWS.png)
+
+![Redis Healthy Health Check](SS/healthyredis.png)
+
+---
+
+### Step 4: 9-Minute Artillery Baseline Containment Run (20 arrivals/sec)
+
+With the product catalog seeded and cache warming confirmed, Artillery executed the full 9-minute containment load test (`load-test-containment.yml`) at 20 arrivals/second against `Week6D-Publi-gTEz6HOJsV89-513809138.us-east-1.elb.amazonaws.com`:
+
+![AWS Baseline CloudWatch Dashboard](SS/AWSbaseline.png)
+
+#### Baseline Performance Summary Table:
+| Metric | Value | Architectural Significance |
+|---|---|---|
+| **Total Requests** | **20,554** | Sustained multi-scenario workload (Browse 70%, Single Product 10%, Orders 18%, Health 2%) |
+| **Failed Virtual Users** | **0 (0.00%)** | 100% reliability; zero dropped connections under baseline load |
+| **Orders Placed (HTTP 201)** | **1,585** | Complete cross-service order pipeline (DynamoDB decrement + Payment + Aurora insert) |
+| **Median Response Time (p50)** | **25.8 ms** | Fast microsecond response driven by ElastiCache proxy |
+| **p95 / p99 Latency** | **165.7 ms / 314.2 ms** | Well within operational SLA requirements |
+| **Redis Cache Hit Rate** | **~95%+** | Climbed from cold start to >95%, shielding downstream InventoryService |
+| **Aurora Replica Lag** | **9 ms – 25 ms** | Reader replica remained tightly synchronized with the writer instance |
+| **Public ALB 5xx Errors** | **0** | No target or ALB 5xx errors generated |
+
+---
+
+## 6. AWS Cloud Break Scenarios & In-Class Atomicity Proofs
+
+### Scenario A: Rolling ECS Task Restart & Decoupled Redis Cache Survival
+
+* **Problem from Week 3:** In Week 3, the product cache was stored in-process inside Uvicorn memory. Restarting container instances wiped the cache completely, triggering a catastrophic **cache stampede** that spiked RDS CPU to 100%.
+* **Week 6 Solution:** ElastiCache Redis is provisioned as an independent, shared cluster outside the container lifecycle.
+* **Execution:** A rolling restart of `OrderService` was forced via `scripts/break_scenarios.py scenario_a_restart` (`forceNewDeployment=True`):
+
+![Scenario A Terminal Trigger](SS/AWSA1.png)
+
+* **CloudWatch Observation:** As old containers were drained and new containers launched, the newly booted `OrderService` containers immediately connected to the hot ElastiCache cluster.
+  * **Redis Cache Hit Rate remained pinned at 99.97%** throughout the deployment.
+  * **Aurora Writer CPU remained flat** with zero stampede spikes:
+
+![Scenario A CloudWatch Cache Survival](SS/AWSA2.png)
+
+---
+
+### Scenario B: Cross-Service Consistency Gap (Dual-Write Problem)
+
+* **Problem:** In Week 4, placing an order and decrementing inventory occurred inside one atomic SQL transaction (`BEGIN ... COMMIT`). In Week 6, polyglot persistence splits data across two distinct systems:
+  1. `InventoryService`: DynamoDB atomic conditional decrement (`UpdateItem`).
+  2. `OrderService`: Aurora PostgreSQL order persistence (`INSERT INTO orders`).
+* **Observation:** To verify the dual-write flow, an order was placed via the Public ALB:
+  * DynamoDB stock count before order: **`499`**.
+  * Order placed via `POST /orders/`: Order ID `469f3a0e-e9ab-4117-b62f-25fe5fd4c345` confirmed (`status: confirmed`).
+  * DynamoDB stock count after order: **`498`** (atomically decremented by 1).
+
+![Scenario B Terminal Evidence](SS/AWSB.png)
+
+* **Architectural Lesson:** If a network failure, container crash, or database timeout occurs after the DynamoDB decrement succeeds but before Aurora commits, stock has been decremented without an order being created. This motivates the **SAGA Pattern (Week 11)**, which uses compensating transactions to rollback distributed state without needing a two-phase commit coordinator.
+
+---
+
+### Scenario C: Aurora Writer Write Spike & Reader Replica Lag
+
+* **Problem:** High write throughput on the Aurora writer instance creates replication stream backlogs for reader replicas. During periods of replica lag, reads routed to read replicas may return stale or outdated data.
+* **Execution:** An interactive session was opened on `OrderService` via AWS ECS Exec, and a 1,000-iteration bulk write spike was executed against the Aurora writer:
+
+![Scenario C Write Spike Terminal](SS/AWSC2.png)
+
+* **CloudWatch Observation:** The write spike completed in 1.2 seconds, causing the CloudWatch metric **`AuroraReplicaLag` to rise above baseline (reaching up to 25 ms+ and spiking)** before the asynchronous Aurora storage engine caught up:
+
+![Scenario C CloudWatch Replica Lag](SS/AWSC1.png)
+
+---
+
+### Scenario D: Storage Tier Bottleneck via DynamoDB Provisioning
+
+* **Problem:** Proving that storage tier capacity limits cannot be overcome by scaling compute (ECS containers).
+* **Execution:** The DynamoDB table `week6-inventory` and its Global Secondary Index (`category-index`) were updated from On-Demand to **Provisioned Capacity with only 5 Write Capacity Units (WCU)** and 10 Read Capacity Units (RCU). The 100/s Artillery stress test was then executed.
+* **Observation:**
+  * As write traffic exceeded 5 WCU, DynamoDB threw `ProvisionedThroughputExceededException`.
+  * `InventoryService` entered exponential backoff retries.
+  * The queue delay cascaded back to `OrderService`, causing response times to balloon from **25 ms to 2,060 ms mean** and **7,983 ms max**.
+  * Artillery suffered **530 client socket timeouts (`ERR_SOCKET_TIMEOUT`)**, **530 failed virtual users**, and ALB HTTP 502 Bad Gateway responses:
+
+![Scenario D CloudWatch Dashboard](SS/AWSD1.png)
+
+![Scenario D Terminal Socket Timeouts](SS/AWSD2.png)
+
+* **Key Takeaway:** Adding more ECS Fargate tasks under storage throttling only exacerbates the bottleneck by sending more concurrent requests against exhausted WCUs. The bottleneck must be solved at the storage tier (auto-scaling WCUs or caching).
+
+---
+
+### In-Class Live Concurrency Experiment: DynamoDB Atomic Conditional Decrement
+
+During the live lecture demonstration, Professor Dino Konstantopoulos published a shared ALB endpoint (`Week6D-Publi-w6iriiUgBSdg-867439983.us-east-1.elb.amazonaws.com`) and a 10-product payload CSV where each product was seeded with only **100 units** in DynamoDB.
+
+* **Class Execution:** Students ran Artillery concurrently against the shared deployment.
+* **Mathematical Invariant Proven:**
+  $$\text{Initial Stock (1,000)} = \text{Remaining Stock} + \text{Units Sold}$$
+  * `ConditionExpression="stock_count >= :qty"` guaranteed that exactly 100 units could be sold per product.
+  * Once inventory reached 0, DynamoDB rejected all subsequent order attempts across all students with `ConditionalCheckFailedException` $\rightarrow$ returning HTTP 409 (Insufficient stock).
+  * **Not a single unit was oversold**, proving the mathematical atomicity of DynamoDB conditional writes under heavy multi-client concurrency.
+
+---
+
+## 7. Architectural Defend Questions & Viva Preparation
+
+### Question A: The Stale Replica Dilemma (from Scenario C)
+> *"A customer views a product page showing 'In Stock: 5', but when they click 'Place Order', they receive an HTTP 409 Conflict. What happened?"*
+* **Answer:** This is caused by **Aurora Replica Lag**. The customer's browse request (`GET /products/{id}`) was routed to the **read replica**, which was lagging behind the writer by several milliseconds and served stale catalog data showing 5 units remaining. When the customer placed the order, the write operation was sent to the **authoritative writer / DynamoDB engine**, where the real-time stock was already 0. The atomic condition failed, returning HTTP 409.
+
+### Question B: Compute vs. Storage Scaling (from Scenario D)
+> *"Can you fix DynamoDB throttling during a flash sale by scaling up ECS Fargate tasks?"*
+* **Answer:** **No.** ECS Fargate represents the stateless compute tier, while DynamoDB represents the stateful storage tier. If DynamoDB is provisioned at 5 WCU, adding 10 more Fargate containers will only increase the rate of incoming write attempts, deepening the retry queues, triggering retry storms, and worsening latency. The bottleneck must be resolved by switching DynamoDB to On-Demand capacity or provisioning higher WCUs.
+
+### Question C: Redis `INCR` vs. DynamoDB Conditional Decrement
+> *"Why use Redis `INCR` for page view counts instead of DynamoDB?"*
+* **Answer:** **Cost and throughput efficiency.** In a 9-minute Artillery run generating 18,969 browse requests, incrementing a page counter in DynamoDB would consume **18,969 Write Capacity Units**, creating significant AWS billing charges. Redis `INCR` executes entirely in-memory at microsecond latency with zero disk write penalties, making it the ideal tool for high-throughput counters, rate limiters, and leaderboards. DynamoDB conditional writes are reserved for authoritative state transitions that require strong consistency guarantees.
+
+---
+
+## 8. Cloud Teardown & Cost Management
+
+To eliminate ongoing cloud infrastructure costs (~$14.09/day, dominated by Aurora Multi-AZ db.t3.medium instances and NAT Gateways), `cdk destroy` was executed in the CDK workspace:
+
+```bash
+cd week6-data-storage/cdk/
+cdk destroy
+```
+
+![AWS CDK Destroy Output](SS/AWS_CdkDestroy.png)
+
+All AWS CloudFormation resources, ECS task definitions, ALBs, ElastiCache nodes, and Aurora clusters were cleanly terminated and removed from the AWS account.
+
+---
+
+## 9. Conclusion & The Course Arc
+
+Week 6 successfully realized **Polyglot Persistence and External Shared Caching**:
+1. **True blast radius containment:** A failure or lock contention in `InventoryService`'s DynamoDB storage does not exhaust `OrderService`'s Aurora connection pool.
+2. **Resilience to restarts:** External ElastiCache Redis eliminates the Week 3 cache stampede failure mode.
+3. **The next frontier:** Polyglot persistence introduces the distributed consistency gap (Scenario B), setting the architectural stage for **Week 11's SAGA Pattern** to orchestrate distributed transactions with compensating rollbacks.
+

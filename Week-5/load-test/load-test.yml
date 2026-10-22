@@ -1,0 +1,85 @@
+# Info7375 Week 5 - Artillery Load Test
+# -------------------------------------
+# Before running:
+#   1. Replace API_ENDPOINT_HERE with the ApiEndpoint output from cdk deploy
+#      Example: https://abc123.execute-api.us-east-1.amazonaws.com/prod/
+#   2. Run seed_inventory.py and paste a real product_id below
+#   3. Watch the CloudWatch dashboard while running
+#
+# Run:
+#   artillery run load-test/load-test.yml
+#   artillery run load-test/load-test.yml --output results.json
+#   artillery report results.json
+
+config:
+  target: "https://v8rm1w2kil.execute-api.us-east-1.amazonaws.com/prod"
+  phases:
+    # Phase 1: baseline - verify pipeline works at low volume
+    - name: "Baseline"
+      duration: 60
+      arrivalRate: 5
+
+    # Phase 2: ramp - watch queue depths and Lambda concurrency climb
+    - name: "Ramp"
+      duration: 120
+      arrivalRate: 5
+      rampTo: 50
+
+    # Phase 3: sustained peak - 500 orders/min matches scale target
+    # Watch: queue depths should stay near 0 (consumers keeping up)
+    # If depths climb: consumers are lagging - Scenario C territory
+    - name: "Peak"
+      duration: 300
+      arrivalRate: 50  # ~500 orders/min (50 new users/s, each posts 1 order)
+
+    # Phase 4: ramp down
+    - name: "Cool down"
+      duration: 60
+      arrivalRate: 50
+      rampTo: 5
+
+  defaults:
+    headers:
+      Content-Type: "application/json"
+
+  # Producer is async - it returns 201 as soon as SNS accepts.
+  # p99 should be very low (<200ms) because we're only measuring
+  # the producer Lambda, not the full consumer pipeline.
+  ensure:
+    p99: 500
+    maxErrorRate: 1
+
+scenarios:
+  # All traffic is order placement - this is the producer-only endpoint
+  - name: "Place order"
+    weight: 95
+    flow:
+      - post:
+          url: "/orders"    # API Gateway strips the stage prefix
+          json:
+            # Replace PRODUCT_ID_HERE with a real product_id from seed
+            user_id: "loadtest-user-{{ $randomNumber(1, 500) }}"
+            items:
+              - product_id: "prod-widget-1"
+                quantity: 1
+            # NOTE: this template ("{{ $randomNumber(10,500) }}.99") likely
+            # serializes total as a JSON STRING ("347.99"), not a number
+            # (347.99) - Artillery generally only preserves the
+            # underlying type for a whole-field template with no
+            # surrounding text; concatenating ".99" onto it forces a
+            # string. notification_consumer.py's total formatting is
+            # written to tolerate either type, but if you're inspecting
+            # DynamoDB/CloudWatch data during Break and see total as a
+            # quoted string, this is why - not a bug to chase.
+            total: "{{ $randomNumber(10, 500) }}.99"
+          expect:
+            - statusCode: 201
+
+  # Health check - always-on monitoring signal
+  - name: "Health"
+    weight: 5
+    flow:
+      - get:
+          url: "/health"
+          expect:
+            - statusCode: 200

@@ -4,7 +4,7 @@
 # See load-test.yml header for full explanation.
 
 config:
-  target: "http://Week6D-Publi-OJmtiP4KIQMs-1995631757.us-east-1.elb.amazonaws.com"
+  target: "http://Week6D-Publi-gTEz6HOJsV89-513809138.us-east-1.elb.amazonaws.com"
   phases:
     - name: "Warm-up"
       duration: 60

@@ -17,7 +17,7 @@
 #   artillery report baseline.json
 
 config:
-  target: "http://PUBLIC_ALB_DNS_HERE"
+  target: "http://Week6D-Publi-gTEz6HOJsV89-513809138.us-east-1.elb.amazonaws.com"
   phases:
     - name: "Warm-up"
       duration: 60

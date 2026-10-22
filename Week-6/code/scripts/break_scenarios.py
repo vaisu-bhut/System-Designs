@@ -88,7 +88,7 @@ def scenario_a_restart():
         ecs_client.update_service(
             cluster=CLUSTER,
             service="orderservice",
-            force_new_deployment=True,
+            forceNewDeployment=True,
         )
         print("Force new deployment triggered for OrderService")
         print("Tasks will restart over the next 60-90 seconds")
@@ -167,7 +167,7 @@ def scenario_c_replica_lag():
 import os, json
 from sqlalchemy import create_engine, text
 s = json.loads(os.environ['AURORA_SECRET'])
-e = create_engine('postgresql://{}:{}@{}:{}/{}'.format(
+e = create_engine('postgresql+psycopg2://{}:{}@{}:{}/{}'.format(
     s['username'], s['password'], s['host'], s['port'], s['dbname']))
 import time
 start = time.time()

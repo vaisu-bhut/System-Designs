@@ -1,0 +1,42 @@
+config:
+  target: "http://Week6D-Publi-w6iriiUgBSdg-867439983.us-east-1.elb.amazonaws.com"
+  phases:
+    - duration: 120
+      arrivalRate: 10
+  payload:
+    path: "./payload.csv"
+    fields:
+      - "user_id"
+      - "product_id"
+    skipHeader: true
+
+scenarios:
+  - name: "Browse demo products"
+    weight: 40
+    flow:
+      - get:
+          url: "/products/{{ product_id }}"
+
+  - name: "Browse random products"
+    weight: 30
+    flow:
+      - get:
+          url: "/products/"
+
+  - name: "Place order"
+    weight: 25
+    flow:
+      - post:
+          url: "/orders/"
+          json:
+            user_id: "{{ user_id }}"
+            items:
+              - product_id: "{{ product_id }}"
+                quantity: 1
+            shipping_method: "flat_rate"
+
+  - name: "Health check"
+    weight: 5
+    flow:
+      - get:
+          url: "/health"
