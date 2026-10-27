@@ -1,0 +1,6 @@
+Stack Week5EventDrivenStack
+✅  Week5EventDrivenStack: destroyed
+
+AWS CloudFormation Verification:
+An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id Week5EventDrivenStack does not exist.
+Stack completely destroyed and all resources cleaned up.
