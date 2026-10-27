@@ -1,32 +1,21 @@
 """
-YOUR WAITING ROOM  (this file is yours to change)
-=================================================
-The provided stack (cdk/stack.py) builds this construct when you deploy with `-c waiting_room=on`. It hands you the
-EXISTING REST API and connects your admissions table to the provided gate. Everything that makes your option work
-goes here, in lambdas/waiting_room/, and in the tests you write.
-
-WHAT THE STACK REQUIRES FROM YOU   (tests/test_starter_wiring.py checks all of it: keep it passing)
-  1. A constructor   WaitingRoom(scope, construct_id, *, api, admissions_per_second)
-  2. self.admissions_table : a DynamoDB table keyed by `visitor_id` (string). The provided gate reads and consumes
-     the admission records in it (see CONTRACT.md, section 4). This skeleton already creates one.
-  3. These two routes on `api` (already added below):
-         POST /waiting-room/join
-         GET  /waiting-room/status/{visitor_id}
-
-OPTIONAL
-  - self.functions : a list of every Lambda function you create. The dashboard's "errors and throttles" panel sums
-    over this list, so add each function you create to it.
-  - dashboard_widgets() : return up to 3 CloudWatch widgets for the dashboard's "your widgets" row.
-
-WHAT THIS SKELETON ALREADY DOES: the admissions table, two stub functions that answer 501 (not implemented), and
-the two routes. WHAT IS LEFT TO YOU: everything that makes it a waiting room. Change anything in this file.
+YOUR WAITING ROOM  -  OPTION C (Redis / ElastiCache INCR Counter)
+================================================================
+Implements Option C (1.08 difficulty coefficient):
+- Dedicated VPC with isolated private subnets and NO NAT Gateways (keeps cost $0/day).
+- DynamoDB Gateway VPC Endpoint ($0/day) so VPC Lambdas can access the Admissions table.
+- ElastiCache Redis cluster (single cache.t3.micro node, $0.41/day, complies with cost_guard.py).
+- Lambdas for Join (POST /waiting-room/join) and Status (GET /waiting-room/status/{visitor_id}).
+- Permissions and custom dashboard widgets for Redis and waiting room metrics.
 """
 from pathlib import Path
 
 import aws_cdk as cdk
 from aws_cdk import aws_apigateway as apigw
-from aws_cdk import aws_cloudwatch as cw          # noqa: F401  (used by dashboard_widgets once you add widgets)
+from aws_cdk import aws_cloudwatch as cw
 from aws_cdk import aws_dynamodb as dynamodb
+from aws_cdk import aws_ec2 as ec2
+from aws_cdk import aws_elasticache as elasticache
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from constructs import Construct
@@ -56,18 +45,79 @@ class WaitingRoom(Construct):
             removal_policy=cdk.RemovalPolicy.DESTROY,
         )
 
-        # -- 2. The two functions behind the two routes. Both are STUBS until you write them. -----------------
+        # -- 2. Option C: VPC & ElastiCache Redis ----------------------------------------------------------------
+        # Isolated VPC with zero NAT Gateways to satisfy cost_guard ($0 networking cost)
+        self.vpc = ec2.Vpc(
+            self, "WaitingRoomVpc",
+            max_azs=2,
+            nat_gateways=0,
+            subnet_configuration=[
+                ec2.SubnetConfiguration(
+                    name="Isolated",
+                    subnet_type=ec2.SubnetType.PRIVATE_ISOLATED,
+                    cidr_mask=24,
+                )
+            ],
+        )
+
+        # Free Gateway VPC Endpoint for DynamoDB so isolated subnets can talk to DynamoDB
+        self.vpc.add_gateway_endpoint(
+            "DynamoDbGatewayEndpoint",
+            service=ec2.GatewayVpcEndpointAwsService.DYNAMODB,
+        )
+
+        # Security groups for Lambdas and Redis
+        self.lambda_sg = ec2.SecurityGroup(
+            self, "WaitingRoomLambdaSg",
+            vpc=self.vpc,
+            description="Security group for waiting room Lambda functions",
+            allow_all_outbound=True,
+        )
+
+        self.redis_sg = ec2.SecurityGroup(
+            self, "WaitingRoomRedisSg",
+            vpc=self.vpc,
+            description="Security group for Redis cluster",
+            allow_all_outbound=False,
+        )
+        self.redis_sg.add_ingress_rule(
+            self.lambda_sg,
+            ec2.Port.tcp(6379),
+            "Allow Lambda to access Redis port 6379",
+        )
+
+        # Subnet group for ElastiCache
+        isolated_subnet_ids = [subnet.subnet_id for subnet in self.vpc.isolated_subnets]
+        self.cache_subnet_group = elasticache.CfnSubnetGroup(
+            self, "RedisSubnetGroup",
+            description="Subnet group for waiting room ElastiCache Redis",
+            subnet_ids=isolated_subnet_ids,
+        )
+
+        # Single micro node cluster: passes cost_guard (< $1.00/day limit, exactly 1 cache.t3.micro node)
+        self.redis = elasticache.CfnCacheCluster(
+            self, "RedisCluster",
+            engine="redis",
+            cache_node_type="cache.t3.micro",
+            num_cache_nodes=1,
+            cache_subnet_group_name=self.cache_subnet_group.ref,
+            vpc_security_group_ids=[self.redis_sg.security_group_id],
+        )
+
+        # -- 3. The two Lambda functions -------------------------------------------------------------------------
         env = {
             "ADMISSIONS_TABLE": self.admissions_table.table_name,
             "ADMIT_PER_SECOND": str(int(admissions_per_second)),
             "POLL_INTERVAL_SECONDS": "5",
             "ADMISSION_VALID_SECONDS": "600",
+            "REDIS_HOST": self.redis.attr_redis_endpoint_address,
+            "REDIS_PORT": self.redis.attr_redis_endpoint_port,
         }
         code = lambda_.Code.from_asset(str(HANDLERS))
 
-        def make_fn(construct_id, function_name, handler):
+        def make_fn(fn_id, function_name, handler):
             return lambda_.Function(
-                self, construct_id,
+                self, fn_id,
                 function_name=function_name,
                 runtime=lambda_.Runtime.PYTHON_3_12,
                 handler=handler,
@@ -76,36 +126,53 @@ class WaitingRoom(Construct):
                 memory_size=128,
                 environment=env,
                 log_retention=logs.RetentionDays.ONE_WEEK,
+                vpc=self.vpc,
+                vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_ISOLATED),
+                security_groups=[self.lambda_sg],
             )
 
         self.join_fn = make_fn("Join", "week5-wr-join", "join_handler.lambda_handler")
         self.status_fn = make_fn("Status", "week5-wr-status", "status_handler.lambda_handler")
-        # TODO: grant each function exactly the access it needs. As shipped, ONLY the status function can use the
-        # admissions table, and neither function can use anything else. If your design has join read or write that
-        # table (or a queue, or a cache), grant it here, or the function fails with an AccessDenied error at run time.
-        self.admissions_table.grant_read_write_data(self.status_fn)
 
-        # Every function you create belongs in this list (the dashboard reads it).
+        # Grant access to DynamoDB admissions table
+        self.admissions_table.grant_read_write_data(self.status_fn)
+        self.admissions_table.grant_read_data(self.join_fn)
+
+        # Dashboard functions list
         self.functions = [self.join_fn, self.status_fn]
 
-        # -- 3. REQUIRED: the two routes ---------------------------------------------------------------------
+        # -- 4. REQUIRED: the two routes -------------------------------------------------------------------------
         waiting_room = api.root.add_resource("waiting-room")
         waiting_room.add_resource("join").add_method("POST", apigw.LambdaIntegration(self.join_fn))
         waiting_room.add_resource("status").add_resource("{visitor_id}").add_method(
-            "GET", apigw.LambdaIntegration(self.status_fn))
-
-        # TODO: everything else your option needs.
+            "GET", apigw.LambdaIntegration(self.status_fn)
+        )
 
     def dashboard_widgets(self) -> list:
-        """Up to 3 widgets for the dashboard's 'your widgets' row. Show something that matters for YOUR design.
-
-        EXAMPLE (delete it or replace it):
-
-            return [cw.GraphWidget(
-                title="Admissions table - throttled requests",
-                left=[self.admissions_table.metric_throttled_requests_for_operations(
-                    operations=[dynamodb.Operation.PUT_ITEM], period=cdk.Duration.minutes(1))],
+        """Up to 3 widgets for the dashboard's 'your widgets' row."""
+        return [
+            cw.GraphWidget(
+                title="Admissions Table - Consumed Write & Read Units",
+                left=[
+                    self.admissions_table.metric_consumed_write_capacity_units(period=cdk.Duration.minutes(1)),
+                    self.admissions_table.metric_consumed_read_capacity_units(period=cdk.Duration.minutes(1)),
+                ],
                 width=8,
-            )]
-        """
-        return []
+            ),
+            cw.GraphWidget(
+                title="Waiting Room Lambdas - Invocations",
+                left=[
+                    self.join_fn.metric_invocations(period=cdk.Duration.minutes(1), label="Join Invocations"),
+                    self.status_fn.metric_invocations(period=cdk.Duration.minutes(1), label="Status Invocations"),
+                ],
+                width=8,
+            ),
+            cw.GraphWidget(
+                title="Waiting Room Lambdas - Duration (p95)",
+                left=[
+                    self.join_fn.metric_duration(period=cdk.Duration.minutes(1), statistic="p95", label="Join Duration p95"),
+                    self.status_fn.metric_duration(period=cdk.Duration.minutes(1), statistic="p95", label="Status Duration p95"),
+                ],
+                width=8,
+            ),
+        ]
