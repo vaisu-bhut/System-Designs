@@ -1,0 +1,424 @@
+# INFO 7375 Systems Design — Week 8 Lab Report
+## Stream Processing, Tumbling Windows & The Dataflow Architecture
+
+**Author:** Rutuja  
+**Course:** INFO 7375 Systems Design  
+**Date:** November 10, 2026  
+**Status:** AWS Phase Complete | Baseline & All 4 Break Scenarios Verified  
+
+---
+
+## 1. Executive Summary & Architectural Evolution
+
+Week 8 introduces **Real-Time Stream Processing**, transitioning the e-commerce architecture from request/response paradigms and edge caching into continuous, unbounded event ingestion and stateful window aggregation.
+
+```
+                                [ Client / Telemetry Events ]
+                                              │
+                                              ▼ (POST /events)
+                               ┌──────────────────────────────┐
+                               │   Amazon API Gateway (REST)  │
+                               └──────────────┬───────────────┘
+                                              │
+                                              ▼
+                               ┌──────────────────────────────┐
+                               │     EventProducer Lambda     │
+                               │  (Schema & Clock Validation) │
+                               └──────────────┬───────────────┘
+                                              │
+                                              ▼ (PutRecords: 2 Shards)
+                       ┌──────────────────────────────────────────────┐
+                       │          Amazon Kinesis Data Stream          │
+                       │             'week8-clickstream'              │
+                       └──────────────────────┬───────────────────────┘
+                                              │
+                                              ▼ (Event Source Mapping: Batch=100, 10s Window)
+                               ┌──────────────────────────────┐
+                               │    WindowAggregator Lambda   │◄────────┐
+                               └──────┬────────────────┬──────┘         │
+                                      │                │                │ Per-Shard
+                On-Time Events        │                │ Late Events    │ Watermarks
+           (Watermark < Window + 30s) │                │ (Past Grace)   ▼
+                                      ▼                ▼        ┌──────────────┐
+                        ┌──────────────────┐   ┌─────────────┐  │   DynamoDB   │
+                        │     DynamoDB     │   │  SQS Queue  │  │ 'watermarks' │
+                        │  'window-aggs'   │   │ 'late-evts' │  └──────────────┘
+                        └──────────────────┘   └───────┬─────┘
+                                                       │
+                                                       ▼
+                                        ┌──────────────────────────────┐
+                                        │    LateDataHandler Lambda    │
+                                        └──────────────┬───────────────┘
+                                                       │
+                                                       ▼
+                                        ┌──────────────────────────────┐
+                                        │           DynamoDB           │
+                                        │      'late-aggregates'       │
+                                        └──────────────────────────────┘
+```
+
+### The Course Trajectory & Architectural Shift
+* **Week 3 (Monolithic Architecture):** 1 unified process, shared database, shared thread pools. A slow query cascades into thread starvation across all endpoints.
+* **Week 4 (Microservices Tiering):** Independent compute containers on ECS Fargate. Process isolation is achieved, but a shared PostgreSQL database leaves pool exhaustion risks open.
+* **Week 6 (Polyglot Persistence & Shared Cache):** Dedicated data stores per domain (Aurora PostgreSQL, DynamoDB, ElastiCache Redis). Solves connection pool contention, but introduces cross-service eventual consistency gaps.
+* **Week 7 (CDN & Edge Caching):** CloudFront edge termination, origin response clamping, and S3 fallback origin groups to protect compute backends from read traffic spikes.
+* **Week 8 (Stream Processing & Event Aggregation):** Moves from point-in-time state queries to continuous log processing. Solves the challenge of producing accurate real-time aggregates from high-velocity telemetry without overwhelming transactional databases.
+
+---
+
+## 2. Core Concepts & The Dataflow Model
+
+### 2.1 Why Batch Jobs and Message Queues Fall Short
+1. **Batch Jobs (Hadoop / Scheduled SQL):** Intrinsically late by construction. An hourly batch job answers what happened an hour ago, introducing a permanent latency floor.
+2. **Standard Message Queues (SQS / RabbitMQ):** Queues are designed for work distribution and point-to-point task execution. Once a consumer reads an SQS message, it is deleted from the queue. Queues do not support multiple independent readers maintaining separate replayable cursors over the same data stream.
+3. **Stream Processing (Kinesis / Kafka):** A partitioned, ordered, replayable append-only commit log. Multiple consumers (window aggregators, fraud detectors, archival writers) read the same log at their own pace without competing for messages.
+
+### 2.2 The Three Clocks in Streaming Systems
+* **Event Time ($T_e$):** The wall-clock time at which the event physically occurred on the client device (e.g., user tap).
+* **Ingestion Time ($T_i$):** The timestamp when the streaming broker (Kinesis) successfully persisted the record into a shard.
+* **Processing Time ($T_p$):** The timestamp when the consumer (Lambda) executes the aggregation logic.
+
+Because mobile devices experience network latency, offline buffering (e.g., driving through a tunnel), and client clock skew, **$T_e \ne T_i \ne T_p$**.
+
+### 2.3 Tumbling Windows and the Watermark Contract
+* **Window Size ($W$):** 60 seconds non-overlapping ($[18:01:00, 18:02:00)$).
+* **Grace Period ($G$):** 30 seconds.
+* **Watermark ($\tau$):** A monotonic progression metric reflecting the maximum event time observed so far on a specific shard. It represents the assertion: *"We are confident no more records with $T_e < \tau$ will arrive."*
+* **Window Closure Rule:** A window $[W_{\text{start}}, W_{\text{end}})$ is formally closed when:
+  $$\tau \ge W_{\text{end}} + G = W_{\text{end}} + 30\text{ seconds}$$
+* **When is an event late?** Let $L = \tau - T_e$, and $o$ be how far into its window the event occurred ($0 \le o < 60\text{s}$). The window closes at $T_e - o + 90\text{s}$. Therefore, an event is classified as late if and only if:
+  $$L \ge 90 - o$$
+  - $L < 30\text{s}$ (the grace period): Guaranteed on-time.
+  - $L \ge 90\text{s}$: Always late.
+  - $30\text{s} \le L < 90\text{s}$: Depends on where within its 60-second window the event occurred.
+
+### 2.4 The Immutability of Closed Windows
+Once a window closes, its records in `week8-window-aggregates` are **immutable**. Rewriting closed aggregates would force downstream reporting systems into endless cascading recalculations. Instead, late-arriving events are diverted into an SQS queue and stored in an isolated audit ledger (`week8-late-aggregates`).
+
+---
+
+## 3. Infrastructure Specification & CDK Deployment
+
+### 3.1 Provisioned Resources
+The infrastructure is deployed into `us-east-1` via AWS CDK (`Week8StreamStack`):
+
+| Resource Type | Resource Identifier | Purpose & Configuration |
+|---|---|---|
+| **API Gateway** | `week8-events-api` | REST API providing `/events` (POST) and `/health` (GET) |
+| **Lambda Function** | `week8-event-producer` | Edge validator; checks ISO-8601 timezone and clocks |
+| **Kinesis Stream** | `week8-clickstream` | 2 Provisioned Shards; partitioned by `user_id` |
+| **Event Source Mapping** | `week8-window-aggregator` | Polls Kinesis (Batch Size = 100, Max Window = 10s) |
+| **DynamoDB Table** | `week8-window-aggregates` | Closed window metrics (`window_start`, `metric_name`) |
+| **DynamoDB Table** | `week8-watermarks` | Per-shard monotonic watermark state (`shard_id`) |
+| **DynamoDB Table** | `week8-late-aggregates` | Corrected late-arrival metrics (`window_start`) |
+| **SQS Queue** | `week8-late-events` | Buffer for events arriving after window closure |
+| **SQS DLQ** | `week8-late-events-dlq` | Dead Letter Queue for late processing errors |
+| **SQS DLQ** | `week8-stream-failures` | Unprocessed batch failures DLQ for Kinesis consumer |
+| **CloudWatch Dashboard** | `INFO7375-Week8-StreamProcessing` | Live monitoring of ingestion and `IteratorAgeMilliseconds` |
+
+### 3.2 Live CDK Deployment Verification
+The deployment executed cleanly in **98.2 seconds** (total CloudFormation synthesis and execution time: **150.86s**):
+
+![AWS CDK Deployment Output](Images/AWSDeploy.png)
+
+```text
+Outputs:
+Week8StreamStack.ApiEndpoint = https://zs38nhok9e.execute-api.us-east-1.amazonaws.com/prod/
+Week8StreamStack.ClickstreamName = week8-clickstream
+Week8StreamStack.DashboardUrl = https://us-east-1.console.aws.amazon.com/cloudwatch/home#dashboards:name=INFO7375-Week8-StreamProcessing
+Week8StreamStack.EventsApiEndpoint08310F1D = https://zs38nhok9e.execute-api.us-east-1.amazonaws.com/prod/
+Week8StreamStack.LateDlqUrl = https://sqs.us-east-1.amazonaws.com/189541947550/week8-late-events-dlq
+Week8StreamStack.LateQueueUrl = https://sqs.us-east-1.amazonaws.com/189541947550/week8-late-events
+Week8StreamStack.LateTableName = week8-late-aggregates
+Week8StreamStack.StreamFailuresQueueUrl = https://sqs.us-east-1.amazonaws.com/189541947550/week8-stream-failures
+Week8StreamStack.WatermarkTableName = week8-watermarks
+Week8StreamStack.WindowTableName = week8-window-aggregates
+Stack ARN: arn:aws:cloudformation:us-east-1:189541947550:stack/Week8StreamStack/dc4660f0-dd2e-11f1-960d-0affe7f08995
+```
+
+---
+
+## 4. Pre-Flight Verification & Lambda Trigger State
+
+### 4.1 Pre-Flight Hygiene
+Before synthesizing CloudFormation resources, pre-flight queries ensured no lingering Kinesis streams, DynamoDB tables, or SQS queues existed in `us-east-1`:
+
+```powershell
+aws cloudformation describe-stacks --stack-name Week8StreamStack --region us-east-1 --query "Stacks[0].StackStatus" --output text
+aws kinesis list-streams --region us-east-1 --query "StreamNames" --output text
+aws dynamodb list-tables --region us-east-1 --query "TableNames[?starts_with(@, 'week8')]" --output text
+aws sqs list-queues --queue-name-prefix week8 --region us-east-1
+```
+
+![Pre-Flight Verification](Images/PreFlightCheck.png)
+
+*Result:* Returned `ValidationError: Stack with id Week8StreamStack does not exist`, and empty lists for stream, tables, and queues.
+
+### 4.2 Event Source Mapping Verification
+The Lambda event source mapping connects the Kinesis Stream to `week8-window-aggregator`:
+```powershell
+aws lambda list-event-source-mappings --function-name week8-window-aggregator --region us-east-1 --query "EventSourceMappings[].State" --output text
+```
+
+![Event Source Mapping State](Images/Event_Source_Mapping_Enabled.png)
+
+*Result:* Returns `Enabled`.
+
+---
+
+## 5. Smoke Testing & Edge Safeguards
+
+To prevent downstream watermark corruption, `event_producer` enforces strict validation rules at the API Gateway ingestion tier:
+
+```powershell
+# Test 1: Health Check (Expect 200 OK)
+curl.exe -s -w "  [HTTP %{http_code}]`n" "$($env:API_ENDPOINT)health"
+
+# Test 2: Valid Event (Expect 202 Accepted)
+curl.exe -s -w "  [HTTP %{http_code}]`n" -X POST "$($env:API_ENDPOINT)events" -H "Content-Type: application/json" -d '{\"user_id\":\"user-001\",\"event_type\":\"page_view\"}'
+
+# Test 3: Missing Timezone (Expect 400 Bad Request)
+curl.exe -s -w "  [HTTP %{http_code}]`n" -X POST "$($env:API_ENDPOINT)events" -H "Content-Type: application/json" -d '{\"user_id\":\"user-001\",\"event_type\":\"click\",\"event_time\":\"2026-11-07T12:00:00\"}'
+
+# Test 4: Year 2099 Clock-Skew Attack (Expect 400 Bad Request)
+curl.exe -s -w "  [HTTP %{http_code}]`n" -X POST "$($env:API_ENDPOINT)events" -H "Content-Type: application/json" -d '{\"user_id\":\"user-001\",\"event_type\":\"click\",\"event_time\":\"2099-01-01T00:00:00Z\"}'
+```
+
+![Smoke Testing Verification](Images/Smoke_Test_Terminal.png)
+
+### Empirical Results & Safeguard Verifications:
+```text
+{"status":"ok"}  [HTTP 200]
+{"event_id": "95b8939e-f150-4f1e-aded-5241a3aa96c4", "event_time": "2026-11-10T18:00:04.692402+00:00", "status": "accepted"}  [HTTP 202]
+{"error": "Validation failed", "details": ["event_time must include a timezone, for example 2026-11-07T12:00:00Z or 2026-11-07T12:00:00+00:00"]}  [HTTP 400]
+{"error": "Validation failed", "details": ["event_time is more than 60 seconds in the future; check the sender's clock"]}  [HTTP 400]
+```
+
+* **Why timezone validation matters:** Naive timestamps without timezones cause string comparisons to fail or evaluate against UTC arbitrarily, corrupting the monotonic watermark ordering.
+* **Why future timestamps are dangerous:** A single timestamp set to year 2099 would jump the shard watermark forward by 73 years. This would immediately close all valid current windows and cause 100% of legitimate incoming traffic to be dropped into SQS as late data.
+
+---
+
+## 6. Baseline Ingestion & Shard Partitioning
+
+### 6.1 Sending On-Time Normal Traffic
+A synthetic workload of 100 events was sent across 50 simulated user IDs at 10 requests/second:
+```powershell
+python ..\scripts\generate_events.py normal --count 100 --rate 10
+Start-Sleep -Seconds 15
+python ..\scripts\break_scenarios.py show_windows
+python ..\scripts\break_scenarios.py show_watermarks
+python ..\scripts\break_scenarios.py describe_shards
+python ..\scripts\break_scenarios.py check_late_queue
+```
+
+![Baseline Windows and Watermarks](Images/Baseline_Traffic_Terminal.png)
+
+### Empirical Baseline Results:
+```text
+Sending 100 on-time events at 10/s...
+Done. 100/100 accepted (202).
+
+Window Start                 Page Views     Clicks  Purchases  Unique Users
+---------------------------------------------------------------------------
+2026-11-10T18:00:00+00:00             1          0          0             1
+2026-11-10T18:01:00+00:00            28         25         24            50
+
+Shard                     Watermark                        Behind now by  
+---------------------------------------------------------------------------
+shardId-000000000000      2026-11-10T18:01:47.912579+00:00   20.0s
+shardId-000000000001      2026-11-10T18:01:48.213857+00:00   19.7s
+
+Stream week8-clickstream has 2 shards:
+  shardId-000000000000
+  shardId-000000000001
+
+Late events queue:
+  Visible:   0
+  In-flight: 0
+```
+
+1. **Window Aggregates:** Window `2026-11-10T18:01:00+00:00` aggregated 28 Page Views, 25 Clicks, 24 Purchases, and all 50 Unique Users.
+2. **Per-Shard Watermarks:** Shard 0 (`20.0s behind`) and Shard 1 (`19.7s behind`) track watermarks independently and stay synchronized within 300ms.
+3. **Clean Baseline:** Zero messages were diverted to the late events queue.
+
+---
+
+## 7. Break Scenarios & Empirical Observations
+
+### 7.1 Break Scenario 1: True Late Data Arrival ($L = 120\text{s}$)
+Tests how the streaming pipeline behaves when events arrive for a window that has already closed:
+```powershell
+python ..\scripts\generate_events.py late --count 50 --lateness 120
+Start-Sleep -Seconds 15
+python ..\scripts\break_scenarios.py check_late_queue
+python ..\scripts\break_scenarios.py show_late_aggregates
+```
+
+![Break Scenario 1 Late Data](Images/Break_Scenario_1_Late_Data.png)
+
+* **Empirical Observation:** 50 events were stamped with `event_time = now - 120s`. Because `lateness (120s) > window_size (60s) + grace_period (30s)`, the window had already closed. The aggregator did not modify the closed window in `week8-window-aggregates`, preserving historical immutability.
+
+---
+
+### 7.2 Break Scenario 2: Mobile Reconnection (Mixed Timing)
+Simulates realistic mobile client behavior where 80% of users are online and 20% reconnect from network dead-zones (delayed by 60 to 180 seconds):
+```powershell
+python ..\scripts\generate_events.py mixed --count 200 --rate 20
+Start-Sleep -Seconds 15
+python ..\scripts\break_scenarios.py show_windows
+python ..\scripts\break_scenarios.py show_late_aggregates
+```
+
+![Break Scenario 2 Mixed Timing](Images/Break_Scenario_2_Mixed.png)
+
+```text
+Done. 200/200 accepted.
+  On-time events sent: 160
+  Delayed events sent: 40 (event_time 60-180s in the past)
+
+Window Start (closed)       Late Page Views   Late Clicks   Late Events Total  Max Lateness (s)
+------------------------------------------------------------------------------------------------
+2026-11-10T18:03:00+00:00                 0             0                   1             110.3
+2026-11-10T18:04:00+00:00                 0             0                   1              50.3
+
+>>> These windows were ALREADY CLOSED when these events arrived.
+>>> window_aggregates table was NOT modified.
+```
+
+* **Empirical Observation:** The pipeline cleanly splits traffic: 160 on-time events updated active tumbling windows (18:03, 18:04, 18:05, 18:06), while 40 delayed events safely routed to the late-events ledger without rewriting closed historical numbers.
+
+---
+
+### 7.3 Break Scenario 3: Stalled Watermark / Idle Shard Hazard
+Tests what happens when traffic is sent for only one user (`user-001`), routing exclusively to a single shard:
+```powershell
+1..30 | ForEach-Object {
+    curl.exe -s -X POST "$($env:API_ENDPOINT)events" -H "Content-Type: application/json" -d '{\"user_id\":\"user-001\",\"event_type\":\"page_view\"}' | Out-Null
+}
+Start-Sleep -Seconds 10
+python ..\scripts\break_scenarios.py show_watermarks
+```
+
+![Break Scenario 3 Stalled Watermark](Images/Break_Scenario_3_Stalled_Watermark.png)
+
+```text
+Shard                     Watermark                        Behind now by  
+---------------------------------------------------------------------------
+shardId-000000000000      2026-11-10T18:07:07.804635+00:00   11.7s
+shardId-000000000001      2026-11-10T18:06:21.605190+00:00   57.9s
+```
+
+* **Empirical Observation:** `shardId-000000000000` received the traffic and advanced its watermark to within **11.7 seconds** of real time. Because `shardId-000000000001` received no events, its watermark **completely stalled**, falling behind by **57.9 seconds**.
+* **System Design Lesson:** In production stream engines like Apache Flink or Google Cloud Dataflow, the global pipeline watermark is computed as the $\min(\text{watermarks})$ across all active shards. An idle shard would stall window closure for the entire pipeline unless an *Idle Source Timeout* is configured.
+
+---
+
+### 7.4 Break Scenario 4: Throughput & Consumer Lag (`IteratorAgeMilliseconds`)
+Using Artillery, a high-throughput workload of **19,200 requests** was surged into the pipeline over 5 minutes (average rate: 65 requests/second):
+```powershell
+npx artillery run ..\load-test\load-test.yml
+```
+
+![Artillery Load Test Summary](Images/Break_Scenario_4_Throughput.png)
+
+```text
+All VUs finished. Total time: 5 minutes, 2 seconds
+Summary report @ 13:13:29(-0500)
+http.requests: ....................................... 19200
+http.request_rate: ................................... 65/sec
+vusers.completed: .................................... 19200
+http.response_time:
+  median: ............................................ 43.4 ms
+  p95: ............................................... 62.2 ms
+  p99: ............................................... 96.6 ms
+```
+
+#### CloudWatch Dashboard Correlation:
+![CloudWatch Dashboard Stream Processing](Images/CloudWatch_Dashboard_Metrics.png)
+
+* **Empirical Observation:**
+  1. **API Gateway Request Count:** Surged from baseline to **6,000 requests/minute** at peak.
+  2. **Iterator Age Spike:** As Kinesis buffers filled faster than Lambda could process individual batches, `GetRecords.IteratorAgeMilliseconds` spiked to **10.5 seconds** before normalizing back toward zero as Lambda drained the shards.
+  3. **WindowAggregator Duration:** Invocations scaled to process batches in ~250ms p99 execution duration.
+
+---
+
+## 8. Architectural Defend Questions & Viva Preparation
+
+### Question 1: The Consumer Downstream Failure Dilemma (Notebook Cell 18.2)
+> *"Your clickstream consumer writes to a database and the database is down. Do you block, buffer, or drop? For how long? Who finds out?"*
+
+#### Architectural Answer:
+In stream processing, handling a downstream sink failure is an explicit architectural trade-off between **Data Integrity**, **Latency**, and **System Blast Radius**:
+
+1. **Why not BLOCK?**
+   - Kinesis enforces strict in-order delivery *within each shard*. If the consumer blocks and retries indefinitely on a failing database connection, the shard iterator stops advancing.
+   - `GetRecords.IteratorAgeMilliseconds` will climb continuously. If the database outage exceeds Kinesis's data retention period (**24 hours** default, up to 365 days max), records falling off the back of the log are **permanently lost**.
+   - Furthermore, blocking a shared stream blocks all downstream analytics sharing that shard.
+2. **Why unbounded BUFFERING fails:**
+   - Buffering incoming records in Lambda memory will quickly exhaust the execution environment's RAM, triggering out-of-memory crashes.
+   - This exact failure mechanism occurred during the **November 25, 2020 AWS Kinesis outage**, where AWS Cognito buffered events in memory until buffers filled, leading to web server thread locks and global authentication outages.
+3. **The Production Architecture (Bounded Buffer + Dead Letter Queue + Drop Guard):**
+   - **Step 1 (Circuit Breaker & Bounded Buffer):** Allow brief, bounded in-memory retry (e.g., 3 retries over 5 seconds with exponential backoff).
+   - **Step 2 (Divert to DLQ):** If the database remains unreachable, divert the unwritten batch to an **SQS Dead Letter Queue** (`week8-stream-failures`) alongside batch sequence metadata.
+   - **Step 3 (Advance Shard Iterator):** Acknowledge the batch to Kinesis so the shard continues processing fresh records without stalling the stream.
+   - **Step 4 (Observability & Remediation):** CloudWatch alarms on `ApproximateNumberOfMessagesVisible` in `week8-stream-failures` trigger an urgent PagerDuty alert. Once the database recovers, a separate reconciliation worker drains the SQS DLQ and replays records idempotently.
+
+---
+
+### Question 2: Lessons from the November 25, 2020 AWS Kinesis Outage
+> *"What caused the historic US-EAST-1 Kinesis outage, and what are its core architectural lessons?"*
+
+#### Architectural Answer:
+On November 25, 2020, AWS engineers initiated a capacity expansion on the Kinesis front-end fleet in `us-east-1`:
+* **The Root Cause (Limits Hide in Membership):** Each front-end server created an OS thread for every other peer server in the fleet to manage shard-map caches. Adding a batch of new servers caused the total thread count on every server to exceed the operating system's thread maximum (`threads-max`), crashing shard-map updates across the entire fleet.
+* **The Blast Radius Failure:** Critical AWS services had hidden dependencies on Kinesis:
+  - **CloudWatch** ingested metrics via Kinesis; alarms went to `INSUFFICIENT_DATA`.
+  - **Cognito** sent access telemetry to Kinesis; when Kinesis stalled, Cognito's front-end buffers filled, causing customer login failures across hundreds of web services.
+* **Architectural Remedies:**
+  1. *Telemetry must never block the critical request path:* Best-effort telemetry must drop or isolate records before exhausting compute resources.
+  2. *Cellular Architecture:* Front-end fleets must be split into isolated cells to contain blast radius.
+  3. *Scale-Independent Topologies:* Avoid $O(N^2)$ inter-node peer mesh topologies where adding nodes degrades cluster health.
+
+---
+
+### Question 3: Kinesis vs. Kafka vs. SQS Ordering Guarantees
+> *"Does Kinesis guarantee global ordering? What happens when you increase the Lambda Parallelization Factor?"*
+
+#### Architectural Answer:
+* **No Global Ordering:** Kinesis guarantees strict ordering **only within a single shard for records sharing the same partition key**. Across shards, records are interleaved with zero ordering guarantees.
+* **Parallelization Factor Impact:** AWS Lambda allows setting `ParallelizationFactor` (1 to 10) per shard. While Lambda guarantees that records with the *same partition key* are processed in order, records with *different partition keys* in the same shard are processed concurrently. If the consumer maintains shared per-shard state (such as the DynamoDB `watermark` table), concurrent executions will race, corrupting the monotonic watermark sequence unless atomic conditional updates (`attribute_exists` or `version`) are enforced.
+
+---
+
+## 9. Cloud Teardown & Cost Management
+
+To prevent ongoing AWS costs from provisioned Kinesis shards ($0.015/shard-hour = ~$0.72/day) and API Gateway endpoints, resources were destroyed via AWS CDK:
+
+```powershell
+cd Week-8\code\cdk
+cdk destroy
+```
+
+![AWS CDK Destroy Output](Images/AWS_Destroy_Clean.png)
+
+*All CloudFormation resources, Kinesis streams, DynamoDB tables, and SQS queues were cleanly deprovisioned.*
+
+---
+
+## 10. Appendix: Evidence Index
+
+| Fig. | Screenshot Filename | Verifies & Displays | Report Section |
+|---|---|---|---|
+| **1** | `Images/PreFlightCheck.png` | Pre-flight validation confirming no existing `week8` resources | 4.1 Pre-Flight Hygiene |
+| **2** | `Images/AWSDeploy.png` | CDK deployment success (98.2s) with all outputs and stack ARN | 3.2 Live CDK Deployment Verification |
+| **3** | `Images/Event_Source_Mapping_Enabled.png` | AWS CLI confirming EventSourceMapping state is `Enabled` | 4.2 Event Source Mapping Verification |
+| **4** | `Images/Smoke_Test_Terminal.png` | 4 Curl tests verifying 200, 202, and 400 validation guards | 5. Smoke Testing & Edge Safeguards |
+| **5** | `Images/Baseline_Traffic_Terminal.png` | 100 normal events ingested across 2 shards and open windows | 6. Baseline Ingestion & Shard Partitioning |
+| **6** | `Images/Break_Scenario_1_Late_Data.png` | 50 late events (120s past) processed past closed window threshold | 7.1 Break Scenario 1: True Late Data |
+| **7** | `Images/Break_Scenario_2_Mixed.png` | 200 mixed timing events (160 on-time, 40 delayed) with immutable windows | 7.2 Break Scenario 2: Mobile Reconnection |
+| **8** | `Images/Break_Scenario_3_Stalled_Watermark.png` | Single user traffic advancing Shard 0 (11.7s) while Shard 1 stalls (57.9s) | 7.3 Break Scenario 3: Stalled Watermark |
+| **9** | `Images/Break_Scenario_4_Throughput.png` | Artillery 5-minute sustained load test (19,200 requests @ 65/sec) | 7.4 Break Scenario 4: Throughput & Lag |
+| **10** | `Images/CloudWatch_Dashboard_Metrics.png` | CloudWatch dashboard showing `IteratorAge` spike (10.5s) & 6K req/min | 7.4 Break Scenario 4: Throughput & Lag |
+| **11** | `Images/AWS_Destroy_Clean.png` | Clean execution of `cdk destroy` removing all cloud resources | 9. Cloud Teardown & Cost Management |

@@ -13,7 +13,7 @@
 #   artillery run load-test/load-test-containment.yml
 
 config:
-  target: "API_ENDPOINT_HERE"
+  target: "https://zs38nhok9e.execute-api.us-east-1.amazonaws.com/prod"
   phases:
     - name: "Baseline"
       duration: 60
