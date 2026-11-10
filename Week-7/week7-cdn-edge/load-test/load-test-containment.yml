@@ -1,0 +1,57 @@
+# Week 7 - 20 arrivals/second
+#
+# Run BOTH load-test.yml and load-test-containment.yml for Scenario B,
+# same as every prior week that injects a downstream failure. At 100/s
+# (load-test.yml) a failing origin can produce enough concurrent
+# failed-health-check evaluations that CloudFront's failover behavior
+# is harder to observe cleanly against the noise. At 20/s, the
+# fail-mode ON / fail-mode OFF transition and the origin-group failover
+# to the S3 fallback bucket should be visible as a clean before/after
+# in the response body's "source" field (origin vs fallback-origin)
+# without collapse-under-load muddying the picture.
+#
+# Students should run both and explain the difference in their Defend
+# answers - do not skip load-test.yml and only run this one.
+#
+# Usage:
+#   artillery run load-test-containment.yml --target https://<cloudfront-domain>
+
+config:
+  target: "https://REPLACE_WITH_CLOUDFRONT_DOMAIN"
+  phases:
+    - duration: 60
+      arrivalRate: 20
+      name: "20 arrivals/second - clean failover observation"
+  http:
+    timeout: 15
+
+scenarios:
+  - name: "List products"
+    weight: 60
+    flow:
+      - get:
+          url: "/products"
+
+  - name: "Get product p-1001"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-1001"
+
+  - name: "Get product p-1004"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-1004"
+
+  - name: "Get product p-1007"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-1007"
+
+  - name: "Get nonexistent product (never cached)"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-9999"

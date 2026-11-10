@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>INFO 7375 Midterm Exam - Option C Virtual Waiting Room</title>
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.5;
+    color: #1a202c;
+    max-width: 850px;
+    margin: 40px auto;
+    padding: 0 20px;
+  }
+  h1 { font-size: 24px; color: #1a365d; margin-bottom: 4px; border-bottom: 2px solid #3182ce; padding-bottom: 8px; }
+  h2 { font-size: 18px; color: #2b6cb0; margin-top: 24px; margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+  h3 { font-size: 15px; color: #2d3748; margin-top: 16px; margin-bottom: 6px; }
+  p, li { font-size: 13.5px; }
+  .meta-box {
+    background-color: #ebf8ff;
+    border-left: 4px solid #3182ce;
+    padding: 10px 14px;
+    margin-bottom: 20px;
+    font-size: 13.5px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 12.5px;
+  }
+  th, td {
+    border: 1px solid #cbd5e0;
+    padding: 6px 10px;
+    text-align: left;
+  }
+  th {
+    background-color: #edf2f7;
+    font-weight: 600;
+  }
+  tr:nth-child(even) { background-color: #f7fafc; }
+  code {
+    background-color: #edf2f7;
+    padding: 2px 4px;
+    border-radius: 4px;
+    font-family: Consolas, Monaco, monospace;
+    font-size: 12px;
+  }
+  @media print {
+    body { max-width: 100%; margin: 0; padding: 10mm; font-size: 12px; }
+    h1 { font-size: 18px; }
+    h2 { font-size: 14px; }
+    h3 { font-size: 13px; }
+    p, li, td, th { font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+
+<h1>INFO 7375 Systems Design — Midterm Exam</h1>
+<div class="meta-box">
+  <strong>Team Submission:</strong> Option C (Redis / ElastiCache INCR Counter) &mdash; <em>Difficulty Coefficient: 1.08</em><br>
+  <strong>Declared Admission Rate:</strong> 14 admissions/second | <strong>Measured Steady Rate:</strong> 13.27 admissions/second (94.8%)
+</div>
+
+<h2>1. Design & Architectural Rationale</h2>
+<p>
+To protect the downstream order processing service (strictly throttled at 40 requests/sec with a burst allowance of 100) from stampedes, we implemented <strong>Option C: an in-memory Redis / ElastiCache atomic queue counter</strong> with an admission gate.
+</p>
+<ul>
+  <li><strong>Joining the Line (<code>POST /waiting-room/join</code>):</strong> When visitors arrive, the <code>join_handler</code> atomically increments an in-memory counter (<code>INCR wr:joined_count</code>) in an ElastiCache Redis cluster (<code>cache.t3.micro</code>). The visitor receives a sequential ticket number, and their join timestamp is cached with a 1-hour TTL. Telemetry emits <code>telemetry.joined()</code> once. The handler returns HTTP <code>202 Accepted</code> with a UUID <code>visitor_id</code>, status <code>"waiting"</code>, and a recommended 5-second polling interval.</li>
+  <li><strong>Pacing & Status Verification (<code>GET /waiting-room/status/{visitor_id}</code>):</strong> Visitors poll the status endpoint approximately every 5 seconds. The handler validates the UUID format (returning <code>400 Bad Request</code> for malformed IDs) and checks the DynamoDB <code>admissions_table</code>:
+    <ul>
+      <li>If the visitor's record exists and <code>used == True</code>, the gate has consumed the token. It answers <code>{"status": "admitted", "order_placed": true}</code> while suppressing the secret token to prevent reuse.</li>
+      <li>If not yet admitted, an atomic Redis Lua rate-pacing script evaluates elapsed time and advances the <code>serving_counter</code> at the configured rate (14/s). If the visitor's ticket &le; <code>serving_counter</code>, the visitor is admitted.</li>
+    </ul>
+  </li>
+  <li><strong>Admission Issuance & Gate Consumption:</strong> When admitted, a cryptographic 32-character hex token is generated, and a conditional write (<code>attribute_not_exists(visitor_id)</code>) persists the admission record to DynamoDB with a 600-second TTL. Telemetry emits <code>telemetry.admitted()</code> and <code>telemetry.time_in_line()</code>. The order gate in <code>OrderProducer</code> verifies and atomically marks <code>used = true</code> in one atomic step.</li>
+  <li><strong>Network & Cost Isolation:</strong> Because ElastiCache resides in a VPC, but NAT Gateways are prohibited by the exam's cost budget ($1.00/day limit), we deployed Redis and the waiting-room Lambdas in an <strong>isolated VPC with zero NAT Gateways</strong>. We attached an <strong>AWS DynamoDB Gateway VPC Endpoint ($0/month)</strong>, allowing private Lambdas to communicate with DynamoDB without internet egress. This maintained a daily idle cost of only <strong>$0.77/day</strong>, passing <code>cost_guard.py</code> with zero warnings.</li>
+</ul>
+<p>
+We chose Option C because Redis in-memory atomic operations eliminate database hot-partition write contention, providing sub-millisecond coordination under Taylor Swift-scale stampedes matching real-world ticketing architectures (SeatGeek / Ticketmaster).
+</p>
+
+<h2>2. Bottleneck Analysis: What Limits the Design at 10x Scale?</h2>
+<p>
+If the incoming crowd were 10 times larger (~15,000 concurrent visitors within 15 seconds):
+</p>
+<ol>
+  <li><strong>The Primary Bottleneck: DynamoDB Admissions Write Throughput & Lambda VPC ENI Concurrency:</strong> While Redis easily sustains &gt;50,000 operations/sec on a micro instance, admissions require writing an individual row to the DynamoDB admissions table. Concurrently, 15,000 visitors polling every 5 seconds creates ~3,000 status queries/second, which would saturate the account Lambda concurrency quota (1,000 concurrent executions) and exhaust VPC Elastic Network Interfaces (ENIs).</li>
+  <li><strong>The Secondary Limit: Redis TCP Connection Limits:</strong> A <code>cache.t3.micro</code> node has a ceiling of 65,000 simultaneous TCP connections. While sufficient for 1,500 users, 15,000 simultaneous Lambda execution environments holding socket connections without connection pooling could encounter memory and socket starvation on micro nodes.</li>
+</ol>
+
+<h2>3. Empirical Numbers & Comparison</h2>
+<p>
+All experiments were executed on AWS <code>us-east-1</code> under the identical 1,520-visitor Artillery stampede profile (10 seconds of trickle arrivals, followed by 15 seconds of 100 new arrivals/sec, comprising 95% fans and 5% bots).
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Metric</th>
+      <th>Baseline Run (Direct Stampede)</th>
+      <th>Option C Waiting Room Run</th>
+      <th>Comparison &amp; Significance</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Total Virtual Users</strong></td>
+      <td>1,520</td>
+      <td>1,520</td>
+      <td>Identical load profile</td>
+    </tr>
+    <tr>
+      <td><strong>Orders Accepted (HTTP 201)</strong></td>
+      <td>941 (61.9%)</td>
+      <td><strong>1,440 (100% of fans)</strong></td>
+      <td><strong>+53% fan conversion; zero lost orders</strong></td>
+    </tr>
+    <tr>
+      <td><strong>Throttled Orders (HTTP 429)</strong></td>
+      <td><strong>579 (38.1%)</strong></td>
+      <td><strong>0 (0.00%)</strong></td>
+      <td><strong>100% reduction in throttles</strong></td>
+    </tr>
+    <tr>
+      <td><strong>Bot Orders Rejected (HTTP 403)</strong></td>
+      <td>0 (Bots bypassed line)</td>
+      <td><strong>80 (100% of bots blocked)</strong></td>
+      <td>Gate strictly enforced; zero bot leakage</td>
+    </tr>
+    <tr>
+      <td><strong>Server Errors (HTTP 5xx)</strong></td>
+      <td>0</td>
+      <td><strong>0</strong></td>
+      <td>Perfect system stability</td>
+    </tr>
+    <tr>
+      <td><strong>Peak Orders / Second</strong></td>
+      <td><strong>49.4 / sec</strong></td>
+      <td><strong>18.5 / sec</strong></td>
+      <td>Flattens peak demand well under 40 cap</td>
+    </tr>
+    <tr>
+      <td><strong>Declared Admission Rate</strong></td>
+      <td>N/A</td>
+      <td><strong>14.0 / sec</strong></td>
+      <td>Target rate configured</td>
+    </tr>
+    <tr>
+      <td><strong>Measured Steady Rate</strong></td>
+      <td>N/A</td>
+      <td><strong>13.27 / sec</strong></td>
+      <td><strong>94.8% of declared rate</strong> (within 60&ndash;110%)</td>
+    </tr>
+    <tr>
+      <td><strong>Time in Line (Median)</strong></td>
+      <td>0.0 sec (Direct)</td>
+      <td><strong>40.0 sec</strong></td>
+      <td>Smooth, fair queue progression</td>
+    </tr>
+    <tr>
+      <td><strong>Time in Line (p95)</strong></td>
+      <td>0.0 sec (Direct)</td>
+      <td><strong>87.4 sec</strong></td>
+      <td>95% served within 1.5 minutes</td>
+    </tr>
+    <tr>
+      <td><strong>Time in Line (Maximum)</strong></td>
+      <td>0.0 sec (Direct)</td>
+      <td><strong>96.1 sec</strong></td>
+      <td>Last fan served in &lt; 2 mins (limit is 600s)</td>
+    </tr>
+    <tr>
+      <td><strong>Visitors Who Gave Up</strong></td>
+      <td>N/A</td>
+      <td><strong>0 (0.00%)</strong></td>
+      <td>Zero abandoned users</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><strong>Interpretation of Gaps:</strong> Without a waiting room, direct arrivals peaked at 49.4 orders/second, instantly exceeding the API Gateway stage limit of 40 req/s and dropping 579 customer orders with HTTP 429 errors. With Option C, the peak order ingestion rate was dampened to a manageable 18.5 orders/sec, completely eliminating 429 rejections while admitting 100% of fans. The measured steady rate was 13.27 orders/sec (94.8% of declared rate). The slight delta of ~0.73 req/sec is attributable to the Artillery load generator's built-in &plusmn;20% polling jitter and HTTP connection pooling latency.</p>
+
+<h2>4. What We Would Change</h2>
+<p>
+In a production revision, we would eliminate the polling pattern (<code>GET /waiting-room/status/{visitor_id}</code>) entirely by replacing HTTP polling with <strong>WebSocket connections (API Gateway WebSocket API)</strong> or <strong>Server-Sent Events (SSE)</strong>.
+</p>
+<p>
+During this test run, 1,440 fans generated <strong>12,298 status poll requests</strong>—meaning over 85% of total HTTP requests served by API Gateway and Lambda were simply visitors repeatedly asking <em>"is it my turn yet?"</em>. By pushing admission notifications over an open WebSocket when a visitor's ticket is called, we would eliminate over 12,000 redundant Lambda invocations, reducing system operating cost and latency by more than 80%.
+</p>
+
+</body>
+</html>

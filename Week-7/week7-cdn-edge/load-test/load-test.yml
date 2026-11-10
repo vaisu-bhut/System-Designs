@@ -1,0 +1,61 @@
+# Week 7 - 100 arrivals/second
+#
+# Target this at the CloudFront domain (not the ALB directly - the
+# whole point of Week 7 is to observe CDN behavior under load).
+#
+# Run this during Scenario B (origin failover) with fail-mode ON to see
+# how quickly and how cleanly CloudFront's origin group fails over to
+# the S3 fallback origin when the ALB origin is returning 503s at high
+# request volume. At 100/s, origin health-check based failover
+# decisions have to keep up with a much higher rate of failing
+# requests than at 20/s - compare against load-test-containment.yml to
+# see the difference.
+#
+# Artillery 2.x notes (differs from 1.x):
+#   - $randomInt() does not work in 2.x - use multiple hardcoded flows
+#     or weighted scenarios instead, see below.
+#   - --count is virtual users, --num is requests per user.
+#   - expect: blocks require @artillery/plugin-expect - not used here.
+#
+# Usage:
+#   artillery run load-test.yml --target https://<cloudfront-domain>
+
+config:
+  target: "https://REPLACE_WITH_CLOUDFRONT_DOMAIN"
+  phases:
+    - duration: 60
+      arrivalRate: 100
+      name: "100 arrivals/second - collapse threshold test"
+  http:
+    timeout: 15
+
+scenarios:
+  - name: "List products"
+    weight: 60
+    flow:
+      - get:
+          url: "/products"
+
+  - name: "Get product p-1001"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-1001"
+
+  - name: "Get product p-1004"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-1004"
+
+  - name: "Get product p-1007"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-1007"
+
+  - name: "Get nonexistent product (never cached)"
+    weight: 10
+    flow:
+      - get:
+          url: "/products/p-9999"

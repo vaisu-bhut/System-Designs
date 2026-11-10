@@ -1,0 +1,38 @@
+# Week 7 local dev stack.
+#
+# There is no local equivalent of CloudFront or Lambda@Edge - both are
+# managed edge services with no local emulator worth the setup cost.
+# What IS included here is a local nginx reverse proxy configured to
+# cache responses based on Cache-Control, the same way CloudFront
+# would. This lets students sanity-check CatalogService's Cache-Control
+# headers and the poison/fail-mode toggles BEFORE spending a 90-minute
+# Build window deploying to AWS. It is a teaching aid, not a substitute
+# for the real Break scenarios, which must run against the deployed
+# CloudFront distribution.
+
+services:
+  catalog_service:
+    build:
+      context: ./services/catalog_service
+    ports:
+      - "8000:8000"
+    environment:
+      LISTING_MAX_AGE_S: "30"
+      DETAIL_MAX_AGE_S: "30"
+      CATALOG_FAIL_MODE: "false"
+      CATALOG_POISON_MODE: "false"
+      ORIGIN_LATENCY_MS: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  local_edge_cache:
+    image: nginx:1.27-alpine
+    depends_on:
+      - catalog_service
+    ports:
+      - "8080:80"
+    volumes:
+      - ./local-edge-cache.conf:/etc/nginx/conf.d/default.conf:ro

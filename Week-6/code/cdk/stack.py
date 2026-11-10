@@ -504,8 +504,9 @@ class DataStorageStack(cdk.Stack):
         order_service, order_sg, order_logs = make_service(
             "OrderService",
             port=8000,
-            cpu=1024,
-            memory=2048,
+            cpu=2048,         # Hardware Scaling: Upgraded from 1 vCPU (1024) to 2 vCPU (2048)
+            memory=4096,      # Hardware Scaling: Upgraded from 2048 MB to 4096 MB RAM
+            desired_count=2,  # Hardware Scaling: Upgraded from 1 task to 2 tasks (ALB load balancing)
             environment={
                 "INVENTORY_SERVICE_URL": "http://{}:8003".format(
                     internal_alb.load_balancer_dns_name
@@ -523,11 +524,11 @@ class DataStorageStack(cdk.Stack):
                 #~dk replaced:
                 #"REDIS_HOST": "week6-redis.e87eg8.0001.use1.cache.amazonaws.com",
                 # with:
-                "REDIS_HOST": _redis_host,
+                "REDIS_HOST": "week6-redis.fhct2b.0001.use1.cache.amazonaws.com",
                 "REDIS_PORT": "6379",
                 "REDIS_TTL_SECONDS": "300",
-                "DB_POOL_SIZE": "20",
-                "DB_POOL_MAX_OVERFLOW": "5",
+                "DB_POOL_SIZE": "30",          # Hardware Scaling: Upgraded pool size from 20 to 30
+                "DB_POOL_MAX_OVERFLOW": "10",  # Hardware Scaling: Upgraded max overflow from 5 to 10
                 "PAYMENT_TIMEOUT_S": "3.0",
                 "SHIPPING_TIMEOUT_S": "3.0",
                 "INVENTORY_TIMEOUT_S": "2.0",

@@ -1,0 +1,14 @@
+{
+  "products": [
+    {"id": "p-1001", "name": "Trail Running Shoes", "price": 129.99, "category": "footwear"},
+    {"id": "p-1002", "name": "Insulated Water Bottle", "price": 24.99, "category": "accessories"},
+    {"id": "p-1003", "name": "Packable Rain Jacket", "price": 89.99, "category": "outerwear"},
+    {"id": "p-1004", "name": "Trekking Poles (Pair)", "price": 54.99, "category": "gear"},
+    {"id": "p-1005", "name": "Merino Wool Socks (3-Pack)", "price": 29.99, "category": "footwear"},
+    {"id": "p-1006", "name": "Camp Stove", "price": 74.99, "category": "gear"},
+    {"id": "p-1007", "name": "Sleeping Bag Liner", "price": 39.99, "category": "gear"},
+    {"id": "p-1008", "name": "Headlamp", "price": 34.99, "category": "accessories"}
+  ],
+  "source": "fallback-origin",
+  "note": "This is a static, last-known-good snapshot served from S3 when the ALB origin fails its CloudFront origin health checks. It does NOT update in real time - that staleness is intentional and is part of the Scenario B lesson."
+}
