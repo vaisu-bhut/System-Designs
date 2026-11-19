@@ -53,6 +53,11 @@ cdk.context.json
 .ipynb_checkpoints/
 */.ipynb_checkpoints/*
 
+# --- Large Datasets (>100MB GitHub limit) ---
+Week-9/day500k/
+day500k/
+*.csv.gz
+
 # --- Distribution / Packaging ---
 build/
 develop-eggs/
