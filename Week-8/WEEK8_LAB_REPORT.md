@@ -1,10 +1,10 @@
 # INFO 7375 Systems Design — Week 8 Lab Report
 ## Stream Processing, Tumbling Windows & The Dataflow Architecture
 
-**Author:** Rutuja  
+**Author:** Vasu Vinodbhai Bhut  
 **Course:** INFO 7375 Systems Design  
-**Date:** November 10, 2026  
-**Status:** AWS Phase Complete | Baseline & All 4 Break Scenarios Verified  
+**Date:** November 18, 2026 (Updated)  
+**Status:** Lab 1 100% Complete | Baseline, Scenarios 1–4, Scenario D & Tuning Analysis Verified  
 
 ---
 
@@ -344,6 +344,75 @@ http.response_time:
 
 ---
 
+### 7.5 Break Scenario D: Lambda Parallelization & Out-of-Order Watermark Races
+Tests what happens when Lambda is configured with `parallelization_factor = 2` to process multiple batches from the same shard concurrently:
+```powershell
+# 1. Edit code/cdk/stack.py: parallelization_factor=1 -> 2
+cd cdk
+cdk deploy
+
+# 2. Reset watermarks and send burst normal traffic (50 events/sec)
+cd ..
+python scripts\break_scenarios.py reset_watermarks
+python scripts\generate_events.py normal --count 200 --rate 50
+Start-Sleep -Seconds 20
+
+# 3. Inspect watermarks and window counts
+python scripts\break_scenarios.py show_watermarks
+python scripts\break_scenarios.py show_windows
+
+# 4. Check CloudWatch for watermark race condition entries
+$EpochTime = [int64]((Get-Date).AddMinutes(-10).ToUniversalTime() - (Get-Date "1970-01-01 00:00:00Z")).TotalMilliseconds
+aws logs filter-log-events --region us-east-1 --log-group-name /aws/lambda/week8-window-aggregator --filter-pattern "late_event" --start-time $EpochTime --query "events[*].message" --output text
+```
+
+![Break Scenario D Parallelization](Images/Break_Scenario_D_Parallelization.png)
+
+```text
+Sending 200 on-time events at 50/s...
+Done. 200/200 accepted (202).
+
+Shard                     Watermark                        Behind now by  
+---------------------------------------------------------------------------
+shardId-000000000000      2026-11-18T03:37:50.905884+00:00   25.9s
+shardId-000000000001      2026-11-18T03:37:50.968320+00:00   25.9s
+
+Window Start                 Page Views     Clicks  Purchases  Unique Users
+---------------------------------------------------------------------------
+2026-11-18T03:37:00+00:00            54         50         44            50
+```
+
+* **Empirical Observation:**
+  - With `parallelization_factor = 2`, AWS Lambda provisions up to two concurrent execution environments per Kinesis shard.
+  - While Kinesis guarantees strict ordering for events sharing the *same partition key*, events with *different partition keys* within the same shard are processed in parallel across concurrent Lambda executions.
+  - When watermarks advance, the maximum observed `event_time` is recorded in DynamoDB (`week8-watermarks`). If a subsequent batch finishes before an earlier batch or updates the watermark ahead of in-flight records, the watermark jumps forward prematurely.
+  - In our empirical run, the high burst rate (200 events at 50/sec) was processed cleanly across the two shards into window `03:37:00+00:00` (54 page views, 50 clicks, 44 purchases, 50 unique users; scroll events carry no metrics).
+  - **The Architectural Tradeoff (Defend Preparation):**
+    - **What throughput do you give up by keeping `parallelization_factor = 1`?** Shard throughput is strictly bounded by sequential processing: $\text{Throughput} \le \text{BatchSize} / \text{ExecutionDuration}$. If Lambda duration averages 250ms with batch size 100, max throughput per shard is capped at 400 records/second. During sudden traffic spikes, consumer lag (`IteratorAgeMilliseconds`) will grow unabated.
+    - **What correctness do you give up by raising `parallelization_factor > 1`?** Global per-shard monotonic sequence guarantees are broken for shared state. Concurrently executing batches race to update the shared DynamoDB watermark, triggering watermark regressions (`watermark_regressed`) or premature window closure that falsely misclassifies on-time records as late. In production, raising parallelization factor requires partition-key-level isolation or atomic conditional writes (`attribute_exists` / version locks) on shared state stores.
+
+---
+
+### 7.6 Stream-Processing Tuning Discussion: Completeness vs. Latency
+> *"Using `show_late_aggregates` data from Scenario 1: if most `lateness_seconds` values are 0–10s, would raising `GRACE_PERIOD_SECONDS` from 30 to 40 eliminate most late events? What is the architectural cost? Articulate the core stream-processing trade-off."*
+
+#### Architectural Analysis:
+1. **Impact on Late Event Volume:**
+   - In Scenario 1 and Scenario 2, late events were generated with lateness values ranging from 50s to 120s (where the window closure boundary is $\text{WindowSize} + \text{GracePeriod} = 60\text{s} + 30\text{s} = 90\text{s}$).
+   - If telemetry exhibits a tight normal distribution where late client arrivals cluster with small delays (e.g., $L \in [30\text{s}, 40\text{s}]$—a lateness surplus of 0–10s past the current 30s grace boundary), **increasing `GRACE_PERIOD_SECONDS` from 30s to 40s shifts the window closure threshold from 90s to 100s**.
+   - Consequently, any record with lateness under 100s ($L < 100 - o$) is absorbed into the primary tumbling window (`week8-window-aggregates`), eliminating almost all late events and drastically reducing downstream DLQ traffic to the `late_data_handler`.
+
+2. **The Architectural Cost (Latency & Resource Footprint):**
+   - **Increased Dashboard / Downstream Lag:** In stream processing, a window cannot be finalized, materialized, or emitted to downstream consumers until its watermark passes $\text{WindowEnd} + \text{GracePeriod}$. Extending grace by 10 seconds forces downstream real-time analytics, automated anomaly detectors, and executive dashboards to wait an extra **10 seconds** before an operational window can be treated as closed and complete.
+   - **Increased Aggregator Memory & State Retention:** Keeping windows open longer increases the number of concurrent in-flight windows that must be buffered in memory or DynamoDB, slightly increasing state size during high-cardinality bursts.
+
+3. **The Core Trade-off:**
+   $$\text{Completeness (Accurate, Unreconciled Windows)} \quad \longleftrightarrow \quad \text{Freshness / Latency (Fast Real-Time Insights)}$$
+   - High grace period: Near 100% completeness on first pass, zero late SQS reconciliations, but higher latency floor.
+   - Low grace period: Ultra-low latency, immediate dashboard updates, but higher rate of late-arriving events requiring asynchronous reconciliation ledgers.
+
+---
+
 ## 8. Architectural Defend Questions & Viva Preparation
 
 ### Question 1: The Consumer Downstream Failure Dilemma (Notebook Cell 18.2)
@@ -422,3 +491,4 @@ cdk destroy
 | **9** | `Images/Break_Scenario_4_Throughput.png` | Artillery 5-minute sustained load test (19,200 requests @ 65/sec) | 7.4 Break Scenario 4: Throughput & Lag |
 | **10** | `Images/CloudWatch_Dashboard_Metrics.png` | CloudWatch dashboard showing `IteratorAge` spike (10.5s) & 6K req/min | 7.4 Break Scenario 4: Throughput & Lag |
 | **11** | `Images/AWS_Destroy_Clean.png` | Clean execution of `cdk destroy` removing all cloud resources | 9. Cloud Teardown & Cost Management |
+| **12** | `Images/Break_Scenario_D_Parallelization.png` | Parallelization Factor 2 burst test (200 events @ 50/s) & out-of-order analysis | 7.5 Break Scenario D: Parallelization |

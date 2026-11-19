@@ -73,16 +73,102 @@ def lambda_handler(event, context):
     if not isinstance(body, dict):
         return _response(400, {"error": "Request body must be a JSON object"})
 
+    # Route: Check if this is an Email request (POST /emails or email payload)
+    path = event.get("path") or event.get("resource") or ""
+    if "message_id" in body or "to" in body or "emails" in path:
+        return _handle_email(event, body)
+
+    # Otherwise, handle Clickstream event (preserves 100% backward compatibility!)
+    return _handle_clickstream(body)
+
+
+def _handle_email(event, body):
+    headers = event.get("headers") or {}
+    hdr_map = {k.lower(): v for k, v in headers.items()}
+    received_at_raw = hdr_map.get("x-received-at")
+    seq_raw = hdr_map.get("x-replay-seq", "")
+
+    now_utc = datetime.now(timezone.utc)
+    if received_at_raw:
+        try:
+            server_clock = datetime.fromisoformat(received_at_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except Exception:
+            server_clock = now_utc
+    else:
+        server_clock = now_utc
+
+    message_id = body.get("message_id") or str(uuid.uuid4())
+    recipient = body.get("to") or "unknown@example.test"
+    sender = body.get("from") or body.get("sender") or "unknown@example.test"
+    subject = body.get("subject") or ""
+    # Truncate body to 64KB for safe storage in Kinesis/DynamoDB
+    email_body = (body.get("body") or "")[:65536]
+    date_raw = body.get("date")
+
+    # Validate date against system clock (server_clock = X-Received-At)
+    is_quarantine = False
+    quarantine_reason = None
+    event_time = None
+
+    if not date_raw:
+        is_quarantine = True
+        quarantine_reason = "missing_date"
+    else:
+        try:
+            parsed_dt = datetime.fromisoformat(str(date_raw).replace("Z", "+00:00"))
+            if parsed_dt.tzinfo is None or parsed_dt.utcoffset() is None:
+                is_quarantine = True
+                quarantine_reason = "missing_timezone"
+            else:
+                event_time_utc = parsed_dt.astimezone(timezone.utc)
+                if event_time_utc > server_clock + timedelta(seconds=MAX_FUTURE_SKEW_SECONDS):
+                    is_quarantine = True
+                    quarantine_reason = f"future_date_skew (ahead by {(event_time_utc - server_clock).total_seconds():.0f}s)"
+                else:
+                    event_time = event_time_utc
+        except Exception as e:
+            is_quarantine = True
+            quarantine_reason = f"unparseable_date ({str(e)})"
+
+    record = {
+        "record_type":       "email",
+        "message_id":        message_id,
+        "recipient":         recipient,
+        "sender":            sender,
+        "subject":           subject,
+        "body":              email_body,
+        "date":              str(date_raw),
+        "event_time":        event_time.isoformat() if event_time else server_clock.isoformat(),
+        "received_at":       server_clock.isoformat(),
+        "seq":               seq_raw,
+        "status":            "quarantine" if is_quarantine else "valid",
+        "quarantine_reason": quarantine_reason,
+    }
+
+    try:
+        kinesis_client.put_record(
+            StreamName=CLICKSTREAM_NAME,
+            Data=json.dumps(record).encode(),
+            PartitionKey=recipient,   # per-mailbox ordering guarantee!
+        )
+    except ClientError as e:
+        logger.error("kinesis_put_record_failed", extra={"error": str(e)})
+        return _response(500, {"error": "Failed to write email to stream"})
+
+    return _response(202, {
+        "message_id": message_id,
+        "status":     "accepted",
+        "quarantine": is_quarantine,
+    })
+
+
+def _handle_clickstream(body):
     now = datetime.now(timezone.utc)
 
     errors, event_time = _validate(body, now)
     if errors:
         return _response(400, {"error": "Validation failed", "details": errors})
 
-    # event_time: caller-supplied (when the click happened on the device),
-    # already checked and converted to UTC. Defaults to now if not provided
-    # (most lab traffic will not provide it, making event_time == ingested_at
-    # for the baseline - see Build phase).
     event_time = event_time or now
 
     record = {

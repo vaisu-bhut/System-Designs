@@ -23,14 +23,30 @@ import time
 from datetime import datetime, timezone
 from boto3.dynamodb.conditions import Key
 
-dynamodb   = boto3.resource("dynamodb")
-sqs_client = boto3.client("sqs")
-kinesis_client = boto3.client("kinesis")
+AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
+dynamodb   = boto3.resource("dynamodb", region_name=AWS_REGION)
+sqs_client = boto3.client("sqs", region_name=AWS_REGION)
+kinesis_client = boto3.client("kinesis", region_name=AWS_REGION)
 
 WINDOW_TABLE     = os.environ.get("WINDOW_TABLE", "week8-window-aggregates")
 LATE_TABLE       = os.environ.get("LATE_TABLE", "week8-late-aggregates")
 WATERMARK_TABLE  = os.environ.get("WATERMARK_TABLE", "week8-watermarks")
 LATE_QUEUE_URL   = os.environ.get("LATE_QUEUE_URL", "")
+if not LATE_QUEUE_URL or "<" in LATE_QUEUE_URL:
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            ["aws", "cloudformation", "describe-stacks", "--stack-name", "Week8StreamStack", "--region", "us-east-1",
+             "--query", "Stacks[0].Outputs[?OutputKey=='LateQueueUrl'].OutputValue", "--output", "text"],
+            stderr=subprocess.DEVNULL, text=True
+        ).strip()
+        if out and out != "None" and "http" in out:
+            LATE_QUEUE_URL = out
+    except Exception:
+        pass
+
+if not LATE_QUEUE_URL or "<" in LATE_QUEUE_URL:
+    LATE_QUEUE_URL = "https://sqs.us-east-1.amazonaws.com/189541947550/week8-late-events"
 CLICKSTREAM_NAME = os.environ.get("CLICKSTREAM_NAME", "week8-clickstream")
 
 

@@ -33,7 +33,7 @@ Restrictions:
 # this writing for anything that needs to differ per-stage without a
 # redeploy - this is a literal by design, see module docstring.
 # ~dk start with False, because the fix is to make it True!
-ENFORCE_MAX_AGE_CEILING = False
+ENFORCE_MAX_AGE_CEILING = True
 MAX_AGE_CEILING_SECONDS = 60
 
 

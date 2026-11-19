@@ -106,6 +106,16 @@ REQUIRED_FIELDS = ("event_id", "user_id", "event_type", "event_time")
 window_table    = dynamodb.Table(WINDOW_TABLE)
 watermark_table = dynamodb.Table(WATERMARK_TABLE)
 
+EMAIL_INBOX_TABLE       = os.environ.get("EMAIL_INBOX_TABLE", "week8-emails-inbox")
+EMAIL_LATE_TABLE        = os.environ.get("EMAIL_LATE_TABLE", "week8-emails-late")
+EMAIL_QUARANTINE_TABLE  = os.environ.get("EMAIL_QUARANTINE_TABLE", "week8-emails-quarantine")
+EMAIL_IDEMPOTENCY_TABLE = os.environ.get("EMAIL_IDEMPOTENCY_TABLE", "week8-emails-idempotency")
+
+email_inbox_table       = dynamodb.Table(EMAIL_INBOX_TABLE)
+email_late_table        = dynamodb.Table(EMAIL_LATE_TABLE)
+email_quarantine_table  = dynamodb.Table(EMAIL_QUARANTINE_TABLE)
+email_idempotency_table = dynamodb.Table(EMAIL_IDEMPOTENCY_TABLE)
+
 
 class BadRecord(Exception):
     """A record that can never be processed: skip it, log it, keep going."""
@@ -163,6 +173,17 @@ def _decode_record(record: dict) -> dict:
 
     if not isinstance(payload, dict):
         raise BadRecord("payload is not a JSON object")
+
+    # If email record:
+    if payload.get("record_type") == "email" or "message_id" in payload:
+        payload["_is_email"] = True
+        event_time_str = payload.get("event_time") or payload.get("received_at")
+        try:
+            payload["_event_dt"] = datetime.fromisoformat(str(event_time_str).replace("Z", "+00:00")).astimezone(timezone.utc)
+        except Exception:
+            payload["_event_dt"] = datetime.now(timezone.utc)
+        return payload
+
     for field in REQUIRED_FIELDS:
         if field not in payload:
             raise BadRecord(f"missing field {field}")
@@ -179,6 +200,7 @@ def _decode_record(record: dict) -> dict:
                             f"{MAX_FUTURE_SKEW_SECONDS}s after the record arrived")
 
     payload["_event_dt"] = event_time
+    payload["_is_email"] = False
     return payload
 
 
@@ -201,33 +223,112 @@ def _public(record: dict) -> dict:
 
 
 def _process_shard_batch(shard_id: str, records: list[dict], bad_records: int = 0):
+    # Separate clickstream records from email records
+    email_records = [r for r in records if r.get("_is_email")]
+    clickstream_records = [r for r in records if not r.get("_is_email")]
+
     # -- Step 1: load current watermark for this shard ----------------------
     watermark = _get_watermark(shard_id)
-
-    # -- Step 2: compute new watermark candidate -----------------------------
-    # Watermark = max(event_time) seen across this batch and all prior batches
     max_event_time_in_batch = max(r["_event_dt"] for r in records)
     new_watermark = max(watermark, max_event_time_in_batch) if watermark else max_event_time_in_batch
 
-    # -- Step 3: bucket each record into its window, classify late vs on-time -
+    # Process emails if any
+    if email_records:
+        _process_email_records(shard_id, email_records, watermark)
+
+    # Process clickstream if any
+    if clickstream_records:
+        _process_clickstream_records(shard_id, clickstream_records, watermark)
+
+    # -- Step 6: persist new watermark ---------------------------------------
+    _set_watermark(shard_id, new_watermark)
+
+
+def _process_email_records(shard_id: str, email_records: list[dict], watermark: datetime | None):
+    for r in email_records:
+        message_id = r["message_id"]
+
+        # 1. Idempotency Check (Message-ID deduplication)
+        try:
+            email_idempotency_table.put_item(
+                Item={
+                    "message_id":    message_id,
+                    "first_seen_at": r["received_at"],
+                    "shard_id":      shard_id,
+                },
+                ConditionExpression="attribute_not_exists(message_id)",
+            )
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                logger.info("duplicate_email_collapsed message_id=%s recipient=%s", message_id, r["recipient"])
+                continue  # Duplicate delivery collapsed! Nothing double-counted.
+            logger.error("idempotency_check_error message_id=%s: %s", message_id, e)
+
+        # 2. Quarantine Check (Bad date / clock skew / poison mail)
+        if r.get("status") == "quarantine":
+            email_quarantine_table.put_item(
+                Item={
+                    "message_id":  message_id,
+                    "received_at": r["received_at"],
+                    "recipient":   r["recipient"],
+                    "sender":      r["sender"],
+                    "subject":     r["subject"],
+                    "date_raw":    str(r.get("date", "")),
+                    "reason":      r.get("quarantine_reason", "bad_date"),
+                    "shard_id":    shard_id,
+                }
+            )
+            logger.warning("email_quarantined message_id=%s reason=%s", message_id, r.get("quarantine_reason"))
+            continue
+
+        # 3. Rule Folders (Content-based routing / derived views)
+        subj_lower = r.get("subject", "").lower()
+        if "newsletter" in subj_lower:
+            folder = "Newsletters"
+        elif "invoice" in subj_lower:
+            folder = "Invoices"
+        elif "meeting" in subj_lower:
+            folder = "Meetings"
+        else:
+            folder = "Inbox"
+
+        # 4. Watermark & Lateness Classification
+        event_dt = r["_event_dt"]
+        is_late = False
+        if watermark and watermark > event_dt + timedelta(seconds=GRACE_PERIOD_SECONDS):
+            is_late = True
+
+        target_table = email_late_table if is_late else email_inbox_table
+        target_folder = "LATE" if is_late else folder
+
+        target_table.put_item(
+            Item={
+                "recipient":   r["recipient"],
+                "event_time":  r["event_time"],
+                "message_id":  message_id,
+                "sender":      r["sender"],
+                "subject":     r["subject"],
+                "body":        r.get("body", "")[:65536],
+                "received_at": r["received_at"],
+                "folder":      target_folder,
+                "shard_id":    shard_id,
+            }
+        )
+
+
+def _process_clickstream_records(shard_id: str, clickstream_records: list[dict], watermark: datetime | None):
     on_time_aggregates: dict[tuple[str, str], dict] = defaultdict(lambda: {
         "page_views": 0, "clicks": 0, "purchases": 0, "unique_users": set(),
     })
     late_records = []
 
-    for r in records:
+    for r in clickstream_records:
         event_time   = r["_event_dt"]
         window_start = _floor_to_window(event_time)
         window_end   = window_start + timedelta(seconds=WINDOW_SIZE_SECONDS)
-
-        # Is this window already closed, according to the watermark BEFORE
-        # this batch was processed? Use the watermark we LOADED (step 1),
-        # not the new one we're computing - a window closes based on what
-        # we knew BEFORE this record arrived.
         window_close_threshold = window_end + timedelta(seconds=GRACE_PERIOD_SECONDS)
 
         if watermark and watermark >= window_close_threshold:
-            # LATE: this window was already closed when this record arrived
             late_records.append({
                 "event":        _public(r),
                 "window_start": window_start.isoformat(),
@@ -244,7 +345,6 @@ def _process_shard_batch(shard_id: str, records: list[dict], bad_records: int = 
                        "watermark": watermark.isoformat()})
             continue
 
-        # ON TIME: aggregate normally
         key = (window_start.isoformat(), "metrics")
         agg = on_time_aggregates[key]
         if r["event_type"] == "page_view":
@@ -255,19 +355,14 @@ def _process_shard_batch(shard_id: str, records: list[dict], bad_records: int = 
             agg["purchases"] += 1
         agg["unique_users"].add(str(r["user_id"]))
 
-    # -- Step 4: write on-time aggregates to DynamoDB (additive update) ------
     for (window_start, metric_name), agg in on_time_aggregates.items():
         _update_window_aggregate(window_start, metric_name, agg)
 
-    # -- Step 5: send late records to SQS ------------------------------------
     for late in late_records:
         sqs_client.send_message(
             QueueUrl=LATE_QUEUE_URL,
             MessageBody=json.dumps(late),
         )
-
-    # -- Step 6: persist new watermark ---------------------------------------
-    _set_watermark(shard_id, new_watermark)
 
     logger.info(
         "batch_processed shard=%s records=%d on_time_windows=%d late_records=%d bad_records=%d watermark=%s",

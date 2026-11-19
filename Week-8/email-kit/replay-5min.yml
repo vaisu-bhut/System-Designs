@@ -1,0 +1,97 @@
+# One virtual user per row; rows fed in order.
+config:
+  target: "http://localhost:9000"   # override with: artillery run FILE --target https://...
+  phases:
+    - name: "sim hour 00"
+      duration: 13
+      arrivalCount: 34
+    - name: "sim hour 01"
+      duration: 13
+      arrivalCount: 23
+    - name: "sim hour 02"
+      duration: 13
+      arrivalCount: 17
+    - name: "sim hour 03"
+      duration: 13
+      arrivalCount: 34
+    - name: "sim hour 04"
+      duration: 13
+      arrivalCount: 28
+    - name: "sim hour 05"
+      duration: 13
+      arrivalCount: 58
+    - name: "sim hour 06"
+      duration: 13
+      arrivalCount: 119
+    - name: "sim hour 07"
+      duration: 13
+      arrivalCount: 252
+    - name: "sim hour 08"
+      duration: 13
+      arrivalCount: 410
+    - name: "sim hour 09"
+      duration: 13
+      arrivalCount: 445
+    - name: "sim hour 10"
+      duration: 13
+      arrivalCount: 399
+    - name: "sim hour 11"
+      duration: 13
+      arrivalCount: 364
+    - name: "sim hour 12"
+      duration: 12
+      arrivalCount: 315
+    - name: "sim hour 13"
+      duration: 12
+      arrivalCount: 373
+    - name: "sim hour 14"
+      duration: 12
+      arrivalCount: 418
+    - name: "sim hour 15"
+      duration: 12
+      arrivalCount: 417
+    - name: "sim hour 16"
+      duration: 12
+      arrivalCount: 351
+    - name: "sim hour 17"
+      duration: 12
+      arrivalCount: 325
+    - name: "sim hour 18"
+      duration: 12
+      arrivalCount: 178
+    - name: "sim hour 19"
+      duration: 12
+      arrivalCount: 147
+    - name: "sim hour 20"
+      duration: 12
+      arrivalCount: 123
+    - name: "sim hour 21"
+      duration: 12
+      arrivalCount: 95
+    - name: "sim hour 22"
+      duration: 12
+      arrivalCount: 56
+    - name: "sim hour 23"
+      duration: 12
+      arrivalCount: 19
+  payload:
+    path: "emails.csv"
+    order: sequence
+    skipHeader: true
+    cast: false
+    fields: [seq, message_id, to, sender, subject, body, date, received_at]
+scenarios:
+  - name: "deliver one email"
+    flow:
+      - post:
+          url: "/emails"
+          headers:
+            X-Replay-Seq: "{{ seq }}"
+            X-Received-At: "{{ received_at }}"
+          json:
+            message_id: "{{ message_id }}"
+            to: "{{ to }}"
+            from: "{{ sender }}"
+            subject: "{{ subject }}"
+            body: "{{ body }}"
+            date: "{{ date }}"

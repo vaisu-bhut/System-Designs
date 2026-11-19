@@ -27,6 +27,25 @@ from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 API_ENDPOINT = os.environ.get("API_ENDPOINT", "")
+if not API_ENDPOINT or "<" in API_ENDPOINT:
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            ["aws", "cloudformation", "describe-stacks", "--stack-name", "Week8StreamStack", "--region", "us-east-1",
+             "--query", "Stacks[0].Outputs[?OutputKey=='ApiEndpoint'].OutputValue", "--output", "text"],
+            stderr=subprocess.DEVNULL, text=True
+        ).strip()
+        if out and out != "None" and "http" in out:
+            API_ENDPOINT = out
+    except Exception:
+        pass
+
+if not API_ENDPOINT or "<" in API_ENDPOINT:
+    API_ENDPOINT = "https://zs38nhok9e.execute-api.us-east-1.amazonaws.com/prod/"
+
+if not API_ENDPOINT.endswith("/"):
+    API_ENDPOINT += "/"
+
 EVENT_TYPES  = ["page_view", "click", "purchase", "scroll"]
 PAGES        = ["/home", "/products", "/cart", "/checkout", "/profile"]
 

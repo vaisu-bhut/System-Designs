@@ -116,6 +116,60 @@ class StreamProcessingStack(cdk.Stack):
             removal_policy=cdk.RemovalPolicy.DESTROY,
         )
 
+        # -- DynamoDB: Email Server Tables (Week 8 Phase 2 / Homework) ------
+        # 1. Inbox Table: per-mailbox store, sorted by event time
+        email_inbox_table = dynamodb.Table(
+            self, "EmailInboxTable",
+            table_name="week8-emails-inbox",
+            partition_key=dynamodb.Attribute(
+                name="recipient", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="event_time", type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+
+        # 2. Late Table: isolated ledger for late-arriving emails
+        email_late_table = dynamodb.Table(
+            self, "EmailLateTable",
+            table_name="week8-emails-late",
+            partition_key=dynamodb.Attribute(
+                name="recipient", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="event_time", type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+
+        # 3. Quarantine Table: bad dates, unparseable timestamps, and poison mail
+        email_quarantine_table = dynamodb.Table(
+            self, "EmailQuarantineTable",
+            table_name="week8-emails-quarantine",
+            partition_key=dynamodb.Attribute(
+                name="message_id", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="received_at", type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+
+        # 4. Idempotency Table: Message-ID deduplication tracking
+        email_idempotency_table = dynamodb.Table(
+            self, "EmailIdempotencyTable",
+            table_name="week8-emails-idempotency",
+            partition_key=dynamodb.Attribute(
+                name="message_id", type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+
         # -- SQS: late events queue ------------------------------------------
         late_dlq = sqs.Queue(
             self, "LateEventsDlq",
@@ -146,14 +200,18 @@ class StreamProcessingStack(cdk.Stack):
 
         # -- Shared environment ----------------------------------------------
         common_env = {
-            "CLICKSTREAM_NAME":     clickstream.stream_name,
-            "WINDOW_TABLE":         window_table.table_name,
-            "LATE_TABLE":           late_table.table_name,
-            "WATERMARK_TABLE":      watermark_table.table_name,
-            "LATE_QUEUE_URL":       late_queue.queue_url,
-            "WINDOW_SIZE_SECONDS":  "60",     # tumbling window size
-            "GRACE_PERIOD_SECONDS": "30",     # how long after window_end before "closed"
-            "LOG_LEVEL":            "INFO",
+            "CLICKSTREAM_NAME":        clickstream.stream_name,
+            "WINDOW_TABLE":            window_table.table_name,
+            "LATE_TABLE":              late_table.table_name,
+            "WATERMARK_TABLE":         watermark_table.table_name,
+            "LATE_QUEUE_URL":          late_queue.queue_url,
+            "WINDOW_SIZE_SECONDS":     "60",     # tumbling window size
+            "GRACE_PERIOD_SECONDS":    "30",     # how long after window_end before "closed"
+            "LOG_LEVEL":               "INFO",
+            "EMAIL_INBOX_TABLE":       email_inbox_table.table_name,
+            "EMAIL_LATE_TABLE":        email_late_table.table_name,
+            "EMAIL_QUARANTINE_TABLE":  email_quarantine_table.table_name,
+            "EMAIL_IDEMPOTENCY_TABLE": email_idempotency_table.table_name,
         }
 
         # -- Lambda: EventProducer --------------------------------------------
@@ -207,6 +265,11 @@ class StreamProcessingStack(cdk.Stack):
         window_table.grant_read_write_data(aggregator_fn)
         watermark_table.grant_read_write_data(aggregator_fn)
         late_queue.grant_send_messages(aggregator_fn)
+        email_inbox_table.grant_read_write_data(aggregator_fn)
+        email_late_table.grant_read_write_data(aggregator_fn)
+        email_quarantine_table.grant_read_write_data(aggregator_fn)
+        email_quarantine_table.grant_read_write_data(producer_fn)
+        email_idempotency_table.grant_read_write_data(aggregator_fn)
 
         # -- Lambda: LateDataHandler ------------------------------------------
         late_handler_fn = lambda_.Function(
@@ -244,6 +307,12 @@ class StreamProcessingStack(cdk.Stack):
         )
         events_resource = api.root.add_resource("events")
         events_resource.add_method(
+            "POST",
+            apigw.LambdaIntegration(producer_fn, proxy=True),
+        )
+
+        emails_resource = api.root.add_resource("emails")
+        emails_resource.add_method(
             "POST",
             apigw.LambdaIntegration(producer_fn, proxy=True),
         )
@@ -428,3 +497,15 @@ class StreamProcessingStack(cdk.Stack):
                       value=f"https://{self.region}.console.aws.amazon.com/cloudwatch/home"
                             f"#dashboards:name=INFO7375-Week8-StreamProcessing",
                       description="CloudWatch dashboard - watch IteratorAge during Break")
+        cdk.CfnOutput(self, "EmailInboxTableName",
+                      value=email_inbox_table.table_name,
+                      description="DynamoDB - Email inbox store")
+        cdk.CfnOutput(self, "EmailLateTableName",
+                      value=email_late_table.table_name,
+                      description="DynamoDB - Late email folder")
+        cdk.CfnOutput(self, "EmailQuarantineTableName",
+                      value=email_quarantine_table.table_name,
+                      description="DynamoDB - Quarantined bad emails")
+        cdk.CfnOutput(self, "EmailIdempotencyTableName",
+                      value=email_idempotency_table.table_name,
+                      description="DynamoDB - Email idempotency tracker")
