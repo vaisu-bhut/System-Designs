@@ -4,7 +4,7 @@
 **Author:** Vasu Vinodbhai Bhut  
 **Course:** INFO 7375 Systems Design  
 **Date:** November 19, 2026  
-**Status:** Local Docker Verification 100% Complete | Break Scenarios A, B, C & Timeout Scaling Probes Verified  
+**Status:** Local Docker & AWS OpenSearch Verification Complete | Pre-Deploy Tests, Break Scenarios A, B, C, Timeout Probes & Teardown Verified  
 
 ---
 
@@ -87,8 +87,11 @@ The integration test suite (`tests/it_opensearch.py`) checked OpenSearch cluster
 - Confirmed document updates replace in-place idempotently via document ID (`_id = message_id`).
 - Verified low-level shard cancellation under timeout.
 
-![Integration Preflight Checks](Images/03_it_opensearch_preflight_checks.png)
-*Figure 3.2: Integration preflight output confirming 12 PASS, 0 FAIL, and 5 OBSERVED behaviors.*
+![Integration Preflight Checks Part 1](Images/03_it_opensearch_preflight_checks_part1.png)
+*Figure 3.2a: Integration preflight output confirming 12 PASS, 0 FAIL, and 5 OBSERVED behaviors.*
+
+![Integration Preflight Checks Summary](Images/03_it_opensearch_preflight_checks.png)
+*Figure 3.2b: Integration preflight paste-back summary block.*
 
 ### 3.3 Loading the 500k Email Corpus
 The 500,000-email corpus (`emails.csv`) was ingested using `scripts/load_emails.py`:
@@ -193,7 +196,7 @@ python scripts/break_scenarios.py a
    - Batch 6 (attributes 1000–1199): Returned `HTTP 200, errors=True` with **all 200 documents failed**.
 2. **The 997 vs. 1,000 Question:**
    - Documents sent: 1,200. Documents survived in index: **997**. Mapping field count: **997**.
-   - *Why did the limit trigger at 997 instead of 1,000?* OpenSearch reserves internal metadata fields (`_id`, `_type`, `_index`) within the shard schema mapping. Once user-defined attributes plus internal fields reached 1,000, further introductions were rejected with `illegal_argument_exception: Limit of total fields [1000] has been exceeded`.
+   - *Why did the limit trigger at 997 instead of 1,000?* The index mapping also includes the non-`attr_*` schema fields (`owner` and the `attrs` object container, plus OpenSearch field accounting), so 997 `attr_*` fields hit the `index.mapping.total_fields.limit = 1000` ceiling, rejecting further fields with `illegal_argument_exception: Limit of total fields [1000] has been exceeded`.
 3. **The Silent Data Loss Trap:**
    - Every single bulk HTTP request returned **HTTP 200 OK**. A standard API client checking only HTTP status codes would report 1,200 documents successfully indexed, resulting in 203 silently dropped documents.
 4. **Architectural Remediation:**
@@ -258,6 +261,7 @@ python scripts/break_scenarios.py c --cluster
 
 ## 6. Timeout Scaling Probe Across Index Sizes
 
+### 6.1 Multi-Size Timeout & Cancellation Benchmark
 To investigate how OpenSearch enforces timeouts as dataset volumes scale, `probe_timeouts.py` evaluated indexes with 3,000, 20,000, and 100,000 documents with an artificial 500 ms limit:
 
 ```powershell
@@ -328,7 +332,7 @@ docker rm opensearch
 | Stage | Test / Scenario | Target Objective | Status | Evidence Reference |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1** | Unit Tests (`test_lib.py`) | BM25 math & CF hit rate (73.3%) | **PASSED** | [Figure 2.1](Images/01_test_lib_unit_tests.png) |
-| **Phase 2** | Preflight (`it_opensearch.py`) | 12 cluster claims & idempotency | **PASSED** | [Figure 3.2](Images/03_it_opensearch_preflight_checks.png) |
+| **Phase 2** | Preflight (`it_opensearch.py`) | 12 cluster claims & idempotency | **PASSED** | [Figure 3.2a](Images/03_it_opensearch_preflight_checks_part1.png) / [Figure 3.2b](Images/03_it_opensearch_preflight_checks.png) |
 | **Phase 3** | Email Bulk Load (500k) | 495,000 docs ingested, dedup verified | **PASSED** | [Figure 3.3](Images/04_load_emails_indexing_count.png) |
 | **Phase 4A**| Full-Text Search & Facets | BM25 ranking & mailbox aggregations | **VERIFIED** | [Figure 4.1](Images/05_docker_search_query_and_facets.png) |
 | **Phase 4B**| Readers Load (400 users) | Co-occurrence matrix ingestion | **PASSED** | [Figure 4.2](Images/06_docker_readers_index_load.png) |
@@ -343,6 +347,25 @@ docker rm opensearch
 ---
 
 ## 9. AWS OpenSearch Service Deployment & Cloud Ingestion
+
+### 9.0 Pre-Deploy Validation Suites (Client, SigV4 & CDK Stack)
+Before provisioning AWS resources, the offline end-to-end test suites were executed to verify NDJSON bulk handling, `awscurl.py` request building, AWS SigV4 cryptographic signing, and CloudFormation template safety invariants:
+
+```powershell
+python tests/test_scripts.py
+python tests/test_awscurl.py
+python tests/test_sigv4.py
+python tests/test_cdk_stack.py
+```
+
+![Offline Test Suites Part 1](Images/13a_offline_tests_scripts_part1.jpg)
+*Figure 9.0a: `test_scripts.py` execution against the stand-in server (client, loader, Scenarios A–C, and timeout probes).*
+
+![Offline Test Suites Part 2](Images/13b_offline_tests_awscurl_sigv4.jpg)
+*Figure 9.0b: `test_scripts.py` (29/30; the single fail is an upstream `it_opensearch.py` guard mismatch on `FAKE_HEAVY_RATE=1e12`), `test_awscurl.py` (16/16 passed), and `test_sigv4.py` start.*
+
+![Offline Test Suites Part 3](Images/13c_offline_tests_sigv4_cdk.jpg)
+*Figure 9.0c: `test_sigv4.py` (24/24 passed) and `test_cdk_stack.py` (11/12 passed; the single fail is `cdk.json` using `"python app.py"` on Windows instead of `"python3 app.py"`).*
 
 ### 9.1 CDK Infrastructure as Code Deployment
 The search infrastructure was codified in AWS CDK (`week9-search-recs/cdk/stack.py`) and synthesized to CloudFormation. The stack provisions a single-node `t3.small.search` instance running OpenSearch 3.7 with a 10 GiB gp3 EBS volume, TLS 1.2, encryption-at-rest, and explicit `DESTROY` removal policy.
@@ -395,7 +418,7 @@ Once the 400 readers index was initialized on AWS, a `more_like_this` content re
   2. `m140987@mail.example.test` (score: `10.918384`)
   3. `m172938@mail.example.test` (score: `10.754773`)
   4. `m353117@mail.example.test` (score: `10.706071`)
-- **Latency Disparity:** While local Docker completed in **308 ms**, the AWS managed domain required **1,514 ms** (`"took": 1514`), representing a **4.9× latency increase**. This reflects SigV4 header signing/parsing, TLS decryption overhead, and single-vCPU compute throttling on `t3.small.search`.
+- **Latency Disparity:** While local Docker completed in **308 ms**, the AWS managed domain required **1,514 ms** (`"took": 1514`), representing a **4.9× latency increase**. Because OpenSearch's `"took"` field measures **server-side query execution only** (excluding client-side SigV4 signing and WAN TLS transit), this gap reflects `t3.small.search` single-vCPU compute throttling, 2 GiB RAM/JVM heap pressure, network-attached gp3 EBS I/O, and first-use index/cache warm-up.
 
 ---
 
@@ -448,6 +471,20 @@ python scripts/break_scenarios.py c --cluster
 - **Popularity Baseline:** Correctly identified the top 5 global newsletters: `finance-digest-0`, `sports-digest-0`, `travel-digest-0`, `tech-digest-0`, `finance-digest-1`.
 - **`significant_terms` on AWS:** Successfully discovered co-subscription anomalies among tech readers (`tech-digest-1`, `tech-digest-2`, `tech-digest-4`, `tech-digest-5`, `tech-digest-8`), perfectly matching local item-to-item collaborative filtering predictions.
 - **`more_like_this` Content Matching:** Seed email `m016417@mail.example.test` retrieved nearest content neighbors `m145452` (score 9.90), `m208636` (9.78), `m341576` (9.67), and `m391778` (9.59) based on discriminating TF-IDF terms.
+- **Local half identical to Docker:** The plain-Python cold-start numbers (hit rate 34.4% vs 73.3%, warming curve 0.0% → 50.1% → 55.7% → 62.4% → 72.1%, and the blended list ending in `tech-digest-new`) match the Docker run exactly, because they don't depend on the cluster.
+
+### 10.4 How Late the Limits Arrive, Across Both Nodes
+Combining the Docker probe (Figure 6.1), Docker Scenario B (Figure 5.2) and AWS Scenario B (Figure 10.2):
+
+| Cluster | Index Size | Limit | Answer Came After | Shortened? |
+| :--- | :--- | :--- | :--- | :--- |
+| Docker 3.9.0 | 3,000 docs | 0.5 s | 3.0–3.1 s | **No**: whole index evaluated in one collection batch |
+| Docker 3.9.0 | 20,000 docs | 0.5 s | 0.6 s | Yes |
+| Docker 3.9.0 | 100,000 docs | 0.5 s | 0.7 s | Yes |
+| Docker 3.9.0 | 495,000 docs | 1.0 s | 1.4 s | Yes |
+| AWS 3.7.0 | 495,000 docs | 1.0 s | 1.3–1.4 s | Yes |
+
+**Rule for timeouts:** A limit is only a lower bound on when the answer comes back. Lucene checks the clock at batch boundaries, so the answer always arrives a little after the limit, and on a tiny index it may not arrive early at all. Set the limit below the latency you can actually tolerate, and always pair `timeout` (partial results, HTTP 200) with `cancel_after_time_interval` (frees the shard, HTTP 500) so that a runaway query can't hold search threads.
 
 ---
 
@@ -465,18 +502,20 @@ Stack deletion was confirmed via the AWS CLI to ensure no orphaned storage or hy
 aws opensearch list-domain-names --region us-east-1
 ```
 
-![AWS CDK Destroy Clean](Images/21_aws_cdk_destroy_clean.png)
-*Figure 11.1: Verification of stack destruction and clean domain termination.*
+![AWS CDK Destroy Clean](Images/21_aws_cdk_destroy_clean_full.png)
+*Figure 11.1: Stack destruction and clean domain termination. The first `cdk destroy` lost its connection while monitoring (`ECONNABORTED`, then `getaddrinfo ENOTFOUND sts.us-east-1.amazonaws.com`) with the domain still in `DELETE_IN_PROGRESS`. The retry reported `Week9SearchStack: destroyed`, and `list-domain-names` returned `"DomainNames": []`.*
+
+**Lesson from the teardown:** A client-side network failure during `cdk destroy` doesn't mean the deletion failed or succeeded. CloudFormation keeps working server-side. The only reliable check is to query the actual resource state afterwards, which is why the empty `DomainNames` list is the real evidence that billing stopped.
 
 ---
 
-## 12. Master Verification Matrix (All 21 Lab Deliverables)
+## 12. Master Verification Matrix (All Lab Deliverables)
 
 | Figure | Evidence Target | Environment | Verified Outcome |
 | :--- | :--- | :--- | :--- |
 | **Fig 2.1** | Unit Tests (`test_lib.py`) | Offline | 23/23 tests passed; BM25 math & CF hit rate verified |
 | **Fig 3.1** | OpenSearch Engine Startup | Docker | OpenSearch 3.9.0 / Lucene 10.5.1 verified |
-| **Fig 3.2** | Integration Preflight (`it_opensearch.py`) | Docker | 12 PASS, 0 FAIL, 5 OBSERVED |
+| **Fig 3.2a/b** | Integration Preflight (`it_opensearch.py`) | Docker | 12 PASS, 0 FAIL, 5 OBSERVED |
 | **Fig 3.3** | Email Bulk Indexing | Docker | 495,000 documents indexed, idempotency verified |
 | **Fig 4.1** | Full-Text Search with Facets | Docker | Term query on "report", top mailboxes aggregated |
 | **Fig 4.2** | Readers Index Build | Docker | 400 readers, 2,155 subscriptions loaded with 0 failures |
@@ -487,6 +526,7 @@ aws opensearch list-domain-names --region us-east-1
 | **Fig 5.3** | Scenario C (Cold Start) | Docker | Empty CF fallback to popularity & exploration slot |
 | **Fig 6.1** | Timeout Scaling Probe | Docker | Batch boundary analysis (3k vs 100k docs) |
 | **Fig 6.2** | Docker Container Cleanup | Docker | Clean `docker stop` and `docker rm` container teardown |
+| **Fig 9.0a–c** | Pre-Deploy Tests (`test_scripts`, `test_awscurl`, `test_sigv4`, `test_cdk_stack`) | Offline | `29/30`, `16/16`, `24/24`, `11/12` passed (Windows `python` & upstream guard noted) |
 | **Fig 9.1** | AWS CDK Deploy Outputs | AWS | CloudFormation domain provisioned in 1044.7s |
 | **Fig 9.2** | AWS Sanity & Security Check | AWS | SigV4 verified; anonymous unsigned request rejected (HTTP 403) |
 | **Fig 9.3** | AWS 500k Email Ingestion | AWS | 495,000 docs loaded over WAN in 331.7s |
@@ -494,5 +534,16 @@ aws opensearch list-domain-names --region us-east-1
 | **Fig 10.1**| Scenario A on Managed Domain | AWS | Cloud schema explosion identical (997 docs survived) |
 | **Fig 10.2**| Scenario B on AWS Node | AWS | Calibration $n=265$; timeout 1.4s vs cancel 1.3s |
 | **Fig 10.3**| Scenario C on AWS Cluster | AWS | `significant_terms` and `more_like_this` cluster execution |
-| **Fig 11.1**| AWS Domain Teardown | AWS | Complete `cdk destroy` execution to stop hourly billing |
+| **Fig 11.1**| AWS Domain Teardown | AWS | `cdk destroy` (retried after a network error); `DomainNames: []` confirms no domain left |
+
+---
+
+## 13. Lessons Learned
+
+1. **The index is a copy.** A search index is a derived, rebuildable copy built for words. The guarantees (conservation, read-your-writes, balances) stay in the source of truth. Idempotency had to be re-established at ingestion with `_id = message_id`, which is why 500,000 rows became exactly 495,000 documents on both Docker and AWS.
+2. **Relevance is a model.** BM25 scores combine rarity (IDF), saturation ($k_1$) and length ($b$). Only the order is meaningful. The same ranking and the same scores (to the sixth decimal) came back from OpenSearch 3.9.0 on Docker and 3.7.0 on AWS.
+3. **Recommendations need interactions.** Plan for the user, the item and the system that has none: popularity for a new user, an exploration slot for a new item, and content similarity (`more_like_this`) when there is no history at all. A single known item already lifted the hit rate from 29.1% to 50.1%.
+4. **HTTP 200 is not success.** The bulk API reported 200 OK while 203 of 1,200 documents were dropped. Every bulk response must be checked for `errors: true`.
+5. **A limit you don't set is no limit.** By default, the heavy query ran for 5–6 seconds with nothing to stop it. `timeout` returns partial results, while `cancel_after_time_interval` actually frees the shard, and both only fire at batch boundaries.
+6. **Managed doesn't mean faster.** The same queries took 4–5× longer on a `t3.small.search` node (one burstable vCPU, about 1 GB of heap, network-attached EBS, cold caches) than on a laptop container. Price, size and warm-up matter as much as the engine.
 
