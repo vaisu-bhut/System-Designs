@@ -1,0 +1,88 @@
+{
+  "count": 5000,
+  "seed": 1,
+  "day": "2026-11-10",
+  "minutes": 2.0,
+  "unique_messages": 4950,
+  "duplicates": 50,
+  "anomalies": {
+    "none": 4798,
+    "huge_body": 3,
+    "skew_future": 21,
+    "empty_subject": 25,
+    "bad_future": 11,
+    "bad_format": 8,
+    "bad_malformed": 11,
+    "duplicate": 50,
+    "bad_naive": 20,
+    "skew_past": 28,
+    "empty_body": 25
+  },
+  "delay_bands": {
+    "under_30s": 4515,
+    "30s_to_5m": 9,
+    "5m_to_1h": 218,
+    "1h_to_6h": 163,
+    "6h_to_20h": 67,
+    "over_20h": 28
+  },
+  "keywords": {
+    "meeting": 644,
+    "none": 2222,
+    "newsletter": 1824,
+    "invoice": 310
+  },
+  "hourly_arrivals": [
+    34,
+    23,
+    17,
+    34,
+    28,
+    58,
+    119,
+    252,
+    410,
+    445,
+    399,
+    364,
+    315,
+    373,
+    418,
+    417,
+    351,
+    325,
+    178,
+    147,
+    123,
+    95,
+    56,
+    19
+  ],
+  "busiest_mailboxes": [
+    [
+      "user-002",
+      779
+    ],
+    [
+      "user-015",
+      414
+    ],
+    [
+      "user-046",
+      299
+    ],
+    [
+      "user-009",
+      271
+    ],
+    [
+      "user-021",
+      212
+    ]
+  ],
+  "quiet_mailbox": {
+    "name": "user-049",
+    "rows": 16
+  },
+  "emails_sha256": "d7d9a6df54399a1164d03ee2560abe5fa28b978e59a274105d95c1277c95bc97"
+}

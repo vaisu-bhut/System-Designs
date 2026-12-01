@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INFO 7375 · AWS Email Search &amp; Recommendations</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --green:#22c55e; --amber:#f59e0b; --border:#334155; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); line-height:1.45; }
+    header { padding:16px 24px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; background:#0b1220; }
+    header h1 { margin:0; font-size:18px; color:var(--accent); }
+    .stats { display:flex; gap:12px; flex-wrap:wrap; font-size:13px; }
+    .pill { background:var(--card); border:1px solid var(--border); padding:4px 10px; border-radius:999px; }
+    main { max-width:1200px; margin:0 auto; padding:20px; display:grid; grid-template-columns: 1.4fr 1fr; gap:20px; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:16px; }
+    h2 { margin:0 0 12px; font-size:16px; color:var(--accent); }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+    input, select, textarea { background:#0f172a; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:14px; }
+    input[type="text"], textarea { flex:1; min-width:140px; }
+    button { background:var(--accent); color:#0f172a; border:none; border-radius:6px; padding:8px 14px; font-weight:600; cursor:pointer; font-size:13px; }
+    button.secondary { background:#334155; color:var(--text); }
+    button:hover { opacity:0.9; }
+    .facets { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0 12px; }
+    .facet { background:#0f172a; border:1px solid var(--border); padding:3px 9px; border-radius:6px; font-size:12px; cursor:pointer; }
+    .facet.active { border-color:var(--accent); color:var(--accent); }
+    .hit { border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:8px; background:#0f172a; }
+    .hit-head { display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--muted); margin-bottom:4px; }
+    .score { color:var(--green); font-weight:600; }
+    .subject { font-weight:600; font-size:14px; margin-bottom:4px; }
+    .body-preview { font-size:13px; color:#cbd5e1; }
+    .meta { font-size:12px; color:var(--muted); margin-bottom:8px; }
+    .badge { display:inline-block; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:600; background:#1e3a5f; color:var(--accent); }
+    .badge.warn { background:#451a03; color:var(--amber); }
+    pre { background:#0b1220; border:1px solid var(--border); padding:10px; border-radius:6px; overflow:auto; font-size:12px; max-height:180px; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>INFO 7375 · AWS Email Server + OpenSearch</h1>
+    <div style="font-size:12px;color:var(--muted)">DynamoDB (Source of Truth) → Kinesis → OpenSearch (BM25 Search, Facets &amp; Recommendations)</div>
+  </div>
+  <div class="stats" id="statsBar">
+    <span class="pill">Cluster: loading…</span>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>1. OpenSearch Full-Text Search &amp; Facets</h2>
+      <div class="row">
+        <input id="q" type="text" placeholder="Search subject &amp; body (e.g. report, invoice, meeting)..." value="report" />
+        <select id="kindFilter">
+          <option value="">All kinds</option>
+          <option value="invoice">invoice</option>
+          <option value="meeting">meeting</option>
+          <option value="newsletter">newsletter</option>
+          <option value="other">other</option>
+        </select>
+        <input id="mailboxFilter" type="text" placeholder="Mailbox (e.g. user-002)" style="max-width:170px;" />
+        <button onclick="runSearch()">Search</button>
+      </div>
+      <div class="meta" id="searchMeta">Click Search to query OpenSearch.</div>
+      <div class="facets" id="facetsBar"></div>
+      <div id="searchResults"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Ingest New Email (POST /emails → Kinesis → DynamoDB + OpenSearch)</h2>
+      <div class="row">
+        <input id="sendTo" type="text" placeholder="to" value="user-002@example.test" />
+        <input id="sendFrom" type="text" placeholder="from" value="billing@vendor.test" />
+      </div>
+      <div class="row">
+        <input id="sendSubject" type="text" placeholder="subject" value="invoice quarterly cloud report" />
+      </div>
+      <div class="row">
+        <textarea id="sendBody" rows="2" placeholder="body">Please review the attached quarterly invoice report for OpenSearch cluster usage.</textarea>
+      </div>
+      <div class="row">
+        <button onclick="sendEmail()">Send Email</button>
+        <span id="sendStatus" class="meta" style="align-self:center"></span>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2>3. Content-Based Recommendation (more_like_this)</h2>
+      <div class="meta">Click <b>Find Similar</b> on any search hit, or enter a <code>message_id</code>:</div>
+      <div class="row">
+        <input id="mltId" type="text" placeholder="e.g. m000000@mail.example.test" />
+        <button onclick="runMlt()">Find Similar</button>
+      </div>
+      <div id="mltResults" class="meta">No seed email selected yet.</div>
+    </div>
+
+    <div class="card">
+      <h2>4. Collaborative Filtering &amp; Cold-Start Fallback</h2>
+      <div class="row">
+        <button class="secondary" onclick="seedReaders()">Seed 400 Readers</button>
+        <span id="seedStatus" class="meta" style="align-self:center"></span>
+      </div>
+      <div class="meta">Subscribed newsletters (leave empty to test <b>Cold Start</b> popularity fallback):</div>
+      <div class="row">
+        <input id="readerItems" type="text" value="tech-digest-0,tech-digest-3" placeholder="e.g. tech-digest-0,tech-digest-3" />
+        <button onclick="runReaderRecs()">Recommend</button>
+      </div>
+      <div class="row">
+        <button class="secondary" onclick="document.getElementById('readerItems').value=''; runReaderRecs();">Test Cold Start (0 items)</button>
+      </div>
+      <div id="readerRecsResults" class="meta">Click Recommend to query OpenSearch.</div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const BASE = window.location.pathname.replace(/\/ui\/?$/, '').replace(/\/$/, '');
+
+async function loadStats() {
+  try {
+    const r = await fetch(`${BASE}/stats`);
+    const d = await r.json();
+    document.getElementById('statsBar').innerHTML = `
+      <span class="pill">Health: <b>${d.cluster_health}</b></span>
+      <span class="pill">Emails in OpenSearch: <b>${d.emails_indexed}</b></span>
+      <span class="pill">Readers: <b>${d.readers_indexed}</b></span>`;
+  } catch (e) {
+    document.getElementById('statsBar').innerHTML = `<span class="pill">Stats error</span>`;
+  }
+}
+
+async function runSearch() {
+  const q = document.getElementById('q').value;
+  const kind = document.getElementById('kindFilter').value;
+  const mailbox = document.getElementById('mailboxFilter').value;
+  const qs = new URLSearchParams({ q, kind, mailbox, size: 10 });
+  const res = await fetch(`${BASE}/search?${qs}`);
+  const data = await res.json();
+  document.getElementById('searchMeta').innerHTML =
+    `Total hits: <b>${data.total ?? 0}</b> · OpenSearch <code>took</code>: <b>${data.took ?? 0} ms</b>`;
+
+  const facets = [];
+  (data.facets?.by_kind || []).forEach(b =>
+    facets.push(`<span class="facet" onclick="document.getElementById('kindFilter').value='${b.key}';runSearch()">kind: ${b.key} (${b.doc_count})</span>`));
+  (data.facets?.by_mailbox || []).forEach(b =>
+    facets.push(`<span class="facet" onclick="document.getElementById('mailboxFilter').value='${b.key}';runSearch()">${b.key} (${b.doc_count})</span>`));
+  document.getElementById('facetsBar').innerHTML = facets.join('');
+
+  const hitsHtml = (data.hits || []).map(h => `
+    <div class="hit">
+      <div class="hit-head">
+        <span><code>${h.message_id || h._id}</code> · ${h.mailbox} · <b>${h.kind}</b></span>
+        <span class="score">BM25: ${h._score ? h._score.toFixed(3) : '—'}</span>
+      </div>
+      <div class="subject">${h.subject || '(no subject)'}</div>
+      <div class="body-preview">${(h.body || '').slice(0, 180)}</div>
+      <div style="margin-top:6px"><button class="secondary" onclick="document.getElementById('mltId').value='${h.message_id || h._id}';runMlt()">Find Similar (more_like_this)</button></div>
+    </div>`).join('');
+  document.getElementById('searchResults').innerHTML = hitsHtml || '<div class="meta">No matching emails found.</div>';
+}
+
+async function runMlt() {
+  const id = document.getElementById('mltId').value.trim();
+  if (!id) return;
+  const res = await fetch(`${BASE}/recommend?message_id=${encodeURIComponent(id)}`);
+  const data = await res.json();
+  const cb = data.content_based || {};
+  if (cb.error) {
+    document.getElementById('mltResults').innerHTML = `<span class="badge warn">Error</span> ${JSON.stringify(cb.error)}`;
+    return;
+  }
+  const html = `<div class="meta"><code>took: ${cb.took} ms</code> · Seed: <code>${cb.seed_id}</code></div>` +
+    (cb.hits || []).map(h => `
+      <div class="hit">
+        <div class="hit-head"><span><code>${h._id}</code> (${h.mailbox})</span><span class="score">${(h._score||0).toFixed(3)}</span></div>
+        <div class="subject">${h.subject}</div>
+      </div>`).join('');
+  document.getElementById('mltResults').innerHTML = html || 'No similar emails found.';
+}
+
+async function seedReaders() {
+  document.getElementById('seedStatus').textContent = 'Seeding 400 readers…';
+  const res = await fetch(`${BASE}/seed-readers`, { method: 'POST' });
+  const d = await res.json();
+  document.getElementById('seedStatus').textContent = `Seeded ${d.readers_seeded} readers (errors=${d.errors})`;
+  loadStats();
+}
+
+async function runReaderRecs() {
+  const items = document.getElementById('readerItems').value.trim();
+  const res = await fetch(`${BASE}/recommend?items=${encodeURIComponent(items)}`);
+  const data = await res.json();
+  const rec = data.newsletter_recs || {};
+  if (rec.error) {
+    document.getElementById('readerRecsResults').innerHTML = `<span class="badge warn">${rec.hint || 'Error'}</span>`;
+    return;
+  }
+  const badge = rec.fallback_used ? `<span class="badge warn">Cold-Start Fallback</span>` : `<span class="badge">Personalized CF</span>`;
+  const rows = (rec.recommendations || []).map((r, i) =>
+    `<div class="hit"><div class="hit-head"><span>#${i+1} <b>${r.item}</b></span><span class="score">${r.score !== undefined ? 'score ' + r.score : r.subscribers + ' subs'}</span></div></div>`
+  ).join('');
+  document.getElementById('readerRecsResults').innerHTML = `${badge} <span class="meta"><code>took: ${rec.took} ms</code></span>${rows}`;
+}
+
+async function sendEmail() {
+  const payload = {
+    to: document.getElementById('sendTo').value,
+    from: document.getElementById('sendFrom').value,
+    subject: document.getElementById('sendSubject').value,
+    body: document.getElementById('sendBody').value,
+    date: new Date().toISOString(),
+  };
+  document.getElementById('sendStatus').textContent = 'Sending…';
+  const res = await fetch(`${BASE}/emails`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const d = await res.json();
+  document.getElementById('sendStatus').textContent = `HTTP ${res.status}: ${d.message_id} (indexing via Kinesis…)`;
+  setTimeout(() => { loadStats(); runSearch(); }, 2500);
+}
+
+loadStats();
+runSearch();
+</script>
+</body>
+</html>

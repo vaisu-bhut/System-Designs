@@ -3,8 +3,8 @@
 
 **Author:** Vasu Vinodbhai Bhut  
 **Course:** INFO 7375 Systems Design  
-**Date:** November 19, 2026  
-**Status:** Local Docker & AWS OpenSearch Verification Complete | Pre-Deploy Tests, Break Scenarios A, B, C, Timeout Probes & Teardown Verified  
+**Date:** December 1, 2026  
+**Status:** 100% Complete | Local Docker, AWS OpenSearch Lab, Pre-Deploy Tests, Break Scenarios A/B/C & Homework (AWS Email Server + OpenSearch + UI) Verified  
 
 ---
 
@@ -535,6 +535,14 @@ aws opensearch list-domain-names --region us-east-1
 | **Fig 10.2**| Scenario B on AWS Node | AWS | Calibration $n=265$; timeout 1.4s vs cancel 1.3s |
 | **Fig 10.3**| Scenario C on AWS Cluster | AWS | `significant_terms` and `more_like_this` cluster execution |
 | **Fig 11.1**| AWS Domain Teardown | AWS | `cdk destroy` (retried after a network error); `DomainNames: []` confirms no domain left |
+| **Fig 14.1**| Homework Unit Tests & CDK Synth | Offline | 8/8 checks passed; `Week9EmailSearchStack` synthesized |
+| **Fig 14.2**| Homework Stack Deploy (`Week9EmailSearchStack`) | AWS | 85/85 resources created in 1083.5s; API, UI & OpenSearch live |
+| **Fig 14.3**| Live API Email Ingestion (`seed_emails.py`) | AWS | 100 emails sent -> 100 accepted (HTTP 202), 0 failed |
+| **Fig 14.4**| UI: BM25 Search, Facets & `more_like_this` | AWS UI | `Health: green`, search `took: 43 ms`, `more_like_this` `took: 520 ms` |
+| **Fig 14.5**| UI: 400 Readers & Personalized CF | AWS UI | `Seeded 400 readers (errors=false)`, CF `took: 116 ms` |
+| **Fig 14.6**| UI: Cold-Start Popularity Fallback | AWS UI | 0 items -> popularity fallback (`took: 73 ms`, 5 newsletters) |
+| **Fig 14.7**| UI: Live Email Ingestion (`POST /emails`) | AWS UI | `HTTP 202: m-2a2cf81ad1@mail.example.test` queued via Kinesis |
+| **Fig 14.8**| Homework Stack Teardown (`cdk destroy`) | AWS | `Week9EmailSearchStack: destroyed`; `DomainNames: []` verified |
 
 ---
 
@@ -546,4 +554,78 @@ aws opensearch list-domain-names --region us-east-1
 4. **HTTP 200 is not success.** The bulk API reported 200 OK while 203 of 1,200 documents were dropped. Every bulk response must be checked for `errors: true`.
 5. **A limit you don't set is no limit.** By default, the heavy query ran for 5–6 seconds with nothing to stop it. `timeout` returns partial results, while `cancel_after_time_interval` actually frees the shard, and both only fire at batch boundaries.
 6. **Managed doesn't mean faster.** The same queries took 4–5× longer on a `t3.small.search` node (one burstable vCPU, about 1 GB of heap, network-attached EBS, cold caches) than on a laptop container. Price, size and warm-up matter as much as the engine.
+
+---
+
+## 14. Homework: AWS Email Server + OpenSearch Search, Recommendations & Web UI
+
+To complete the Week 9 Homework (*"Add OpenSearch to your AWS deployed email server. Hook UI to instrument OpenSearch Search and recommendation"*), the Week 8 event-driven email pipeline (`API Gateway -> EventProducer Lambda -> Kinesis -> WindowAggregator Lambda -> DynamoDB`) was extended in `week9-email-opensearch/` with an **Amazon OpenSearch Service 3.7** domain (`week9-email-search`) and an instrumented **Web UI** served from API Gateway.
+
+### 14.1 Integrated Architecture
+```
+  [ Browser UI (GET /) ] ──► [ API Gateway (week9-email-search-api) ]
+        │                            │
+        │ POST /emails               ├──► EventProducer Lambda ──► Kinesis (2 shards)
+        │                            │                                  │
+        │                            │                                  ▼
+        │                            │                       WindowAggregator Lambda
+        │                            │                         ├─► DynamoDB (Source of Truth: inbox/late/quarantine/idempotency)
+        │                            │                         └─► OpenSearch /_bulk (SigV4, _id=message_id, dynamic: strict, body[:2000])
+        │                            │
+        │ GET /search                └──► SearchAndRecsApi Lambda ──► OpenSearch (SigV4)
+        │ GET /recommend                     ├─► /emails/_search (multi_match + bool.filter + terms facets)
+        │ POST /seed-readers                 ├─► /emails/_search (more_like_this)
+        └─ GET /stats                        └─► /readers/_search (significant_terms CF + popularity cold-start fallback)
+```
+
+### 14.2 Pre-Flight Unit Tests & CDK Synthesis
+Before deploying to AWS, `tests/test_integration_unit.py` verified the UI handler, `multi_match`/`bool.filter`/facet query builder, `significant_terms` vs. cold-start popularity fallback, `dynamic: "strict"` mapping, and CORS validation, followed by `cdk synth --quiet`:
+
+```powershell
+python tests/test_integration_unit.py
+cd cdk
+cdk synth --quiet
+```
+
+![Homework Unit Tests and CDK Synth](Images/22_hw_unit_tests_and_synth.jpg)
+*Figure 14.1: Offline unit tests (`8 of 8 checks passed`) and clean CDK CloudFormation synthesis.*
+
+### 14.3 Deploying `Week9EmailSearchStack` & Seeding Emails
+`cdk deploy` provisioned all 85 CloudFormation resources (Kinesis stream, 7 DynamoDB tables, SQS queues/DLQ, OpenSearch 3.7 `t3.small.search` domain, 4 Lambdas, and API Gateway) in **1,083.48 seconds (~18.1 minutes)**. Next, `scripts/seed_emails.py` replayed 100 emails from `emails.csv` into `POST /emails`:
+
+![Homework CDK Deploy Outputs](Images/23_hw_cdk_deploy_outputs.png)
+*Figure 14.2: `Week9EmailSearchStack` deployment outputs (`ApiEndpoint`, `UiUrl`, `OpenSearchDomainUrl`).*
+
+![Homework API Seed Emails](Images/24_hw_seed_emails_api.png)
+*Figure 14.3: Sending 100 emails into `POST /emails` (`100 accepted (HTTP 202), 0 failed`) for Kinesis-to-OpenSearch indexing.*
+
+### 14.4 Live Web UI Verification (Search, Facets, Recommendations & Ingestion)
+Opening `UiUrl` in the browser verified all four instrumented OpenSearch capabilities:
+
+1. **BM25 Full-Text Search, Facets & `more_like_this`:**
+   Searching `"report"` returned 25 matching hits in **43 ms** (`took: 43 ms`) with live `by_kind` and `by_mailbox` facet pills (`kind: other (13)`, `newsletter (7)`, `meeting (3)`, `invoice (2)`, `user-002 (4)`). Clicking **Find Similar (`more_like_this`)** on `m000018@mail.example.test` returned 4 content-similar emails in **520 ms**. *(Note: Figure 14.4 shows `Emails in OpenSearch: 68` of 100 sent. Of those 100, 1 email was quarantined for a future-dated timestamp; the rest were still being processed through Kinesis when the screenshot was taken, or were skipped because the aggregator records an email as seen before indexing it, so a retried batch skips it as a duplicate. The DynamoDB source of truth is unaffected.)*
+
+![UI Search Facets and More Like This](Images/25_hw_ui_search_and_mlt.jpg)
+*Figure 14.4: Live Web UI showing cluster health (`green`), BM25 search results, facet counts, and `more_like_this` recommendations.*
+
+2. **Personalized Collaborative Filtering (`significant_terms`):**
+   Clicking **Seed 400 Readers** populated the `readers` index (`Seeded 400 readers (errors=false)`). Querying recommendations for `tech-digest-0,tech-digest-3` returned `tech-digest-1` (`0.7656`), `tech-digest-2` (`0.5888`), `tech-digest-4` (`0.5019`), `tech-digest-5` (`0.4408`), and `tech-digest-8` (`0.2513`) in **116 ms** — matching the exact JLH scores from the lab.
+
+![UI Personalized Collaborative Filtering](Images/26_hw_ui_personalized_cf.png)
+*Figure 14.5: Live UI seeding 400 readers and returning personalized `significant_terms` recommendations.*
+
+3. **Cold-Start Fallback & Live Email Ingestion:**
+   Clicking **Test Cold Start (0 items)** cleared the subscription list and triggered the `terms` popularity fallback (`finance-digest-0`, `sports-digest-0`, `travel-digest-0`, `tech-digest-0`, `finance-digest-1`) in **73 ms**. Submitting a new email via **Send Email** returned `HTTP 202: m-2a2cf81ad1@mail.example.test (indexing via Kinesis...)`, routing it through Kinesis to DynamoDB and OpenSearch.
+
+![UI Cold Start Fallback](Images/27a_hw_ui_cold_start_fallback.png)
+*Figure 14.6: Cold-start popularity fallback triggered when a reader has 0 subscriptions (`took: 73 ms`).*
+
+![UI Live Email Ingestion](Images/27b_hw_ui_live_email_ingest.png)
+*Figure 14.7: Live email ingestion from the Web UI (`POST /emails` returning `HTTP 202`).*
+
+### 14.5 Homework Stack Teardown
+After capturing UI evidence, `cdk destroy` deleted all 83 stack resources cleanly, and `aws opensearch list-domain-names --region us-east-1` confirmed `"DomainNames": []`:
+
+![Homework CDK Destroy Clean](Images/28_hw_cdk_destroy_clean.jpg)
+*Figure 14.8: Clean destruction of `Week9EmailSearchStack` and verification that zero OpenSearch domains remain active.*
 
