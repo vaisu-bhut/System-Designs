@@ -1,0 +1,58 @@
+# Info7375 Week 11 - 100 arrivals/second
+#
+# Target this at the OrderService public ALB.
+#
+# Three scenarios this week, not two - Scenario B (duplicate event
+# processing) needs its own dedicated flow, not just a side effect of
+# normal load. The "Duplicate order (idempotency test)" scenario below
+# uses a SINGLE FIXED order_id shared across every virtual user in
+# this run. At 100 concurrent arrivals/second, a meaningful fraction
+# of those requests will race each other for the same order_id, which
+# is exactly the concurrent-duplicate-submission pattern Scenario B
+# needs to observe: exactly one request should complete the saga,
+# every other one should come back with resubmitted:true and no
+# double-charge, no double-decrement.
+#
+# Usage:
+#   artillery run load-test.yml --target http://<public-alb-dns>
+
+config:
+  target: "http://REPLACE_WITH_PUBLIC_ALB_DNS"
+  phases:
+    - duration: 60
+      arrivalRate: 100
+      name: "100 arrivals/second - collapse threshold test"
+  http:
+    timeout: 15
+
+scenarios:
+  - name: "Normal order (unique order_id per request)"
+    weight: 70
+    flow:
+      - post:
+          url: "/orders"
+          json:
+            product_id: "p-1001"
+            qty: 1
+            amount: 25.99
+
+  - name: "Normal order, different product"
+    weight: 20
+    flow:
+      - post:
+          url: "/orders"
+          json:
+            product_id: "p-1003"
+            qty: 1
+            amount: 89.99
+
+  - name: "Duplicate order (idempotency test - Scenario B)"
+    weight: 10
+    flow:
+      - post:
+          url: "/orders"
+          json:
+            order_id: "fixed-idempotency-test-id"
+            product_id: "p-1002"
+            qty: 1
+            amount: 24.99

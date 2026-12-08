@@ -1,0 +1,539 @@
+{
+  "aggregate": {
+    "period": 1796330240000,
+    "counters": {
+      "vusers.created_by_name.Normal order, different product": 1152,
+      "vusers.created": 6000,
+      "http.requests": 6000,
+      "vusers.created_by_name.Normal order (unique order_id per request)": 4221,
+      "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 627,
+      "http.codes.200": 29,
+      "http.responses": 29,
+      "http.downloaded_bytes": 2101,
+      "plugins.metrics-by-endpoint./orders.codes.200": 29,
+      "vusers.failed": 5971,
+      "vusers.completed": 29,
+      "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 5971,
+      "errors.ERR_SOCKET_TIMEOUT": 5971
+    },
+    "rates": {
+      "http.request_rate": 87
+    },
+    "firstCounterAt": 1796330171449,
+    "firstHistogramAt": 1796330176655,
+    "lastCounterAt": 1796330246707,
+    "lastHistogramAt": 1796330186691,
+    "firstMetricAt": 1796330171449,
+    "lastMetricAt": 1796330246707,
+    "summaries": {
+      "http.response_time": {
+        "min": 4987,
+        "max": 14707,
+        "count": 29,
+        "mean": 8501.2,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14332.3,
+        "p999": 14332.3
+      },
+      "http.response_time.2xx": {
+        "min": 4987,
+        "max": 14707,
+        "count": 29,
+        "mean": 8501.2,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14332.3,
+        "p999": 14332.3
+      },
+      "plugins.metrics-by-endpoint.response_time./orders": {
+        "min": 4987,
+        "max": 14707,
+        "count": 29,
+        "mean": 8501.2,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14332.3,
+        "p999": 14332.3
+      },
+      "vusers.session_length": {
+        "min": 5029.7,
+        "max": 14826.4,
+        "count": 29,
+        "mean": 8562.9,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14621.8,
+        "p999": 14621.8
+      }
+    },
+    "histograms": {
+      "http.response_time": {
+        "min": 4987,
+        "max": 14707,
+        "count": 29,
+        "mean": 8501.2,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14332.3,
+        "p999": 14332.3
+      },
+      "http.response_time.2xx": {
+        "min": 4987,
+        "max": 14707,
+        "count": 29,
+        "mean": 8501.2,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14332.3,
+        "p999": 14332.3
+      },
+      "plugins.metrics-by-endpoint.response_time./orders": {
+        "min": 4987,
+        "max": 14707,
+        "count": 29,
+        "mean": 8501.2,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14332.3,
+        "p999": 14332.3
+      },
+      "vusers.session_length": {
+        "min": 5029.7,
+        "max": 14826.4,
+        "count": 29,
+        "mean": 8562.9,
+        "p50": 6569.8,
+        "median": 6569.8,
+        "p75": 13497.6,
+        "p90": 14332.3,
+        "p95": 14332.3,
+        "p99": 14621.8,
+        "p999": 14621.8
+      }
+    }
+  },
+  "intermediate": [
+    {
+      "period": "1796330170000",
+      "counters": {
+        "vusers.created_by_name.Normal order (unique order_id per request)": 584,
+        "vusers.created": 841,
+        "http.requests": 841,
+        "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 82,
+        "vusers.created_by_name.Normal order, different product": 175,
+        "http.codes.200": 19,
+        "http.responses": 19,
+        "http.downloaded_bytes": 1357,
+        "plugins.metrics-by-endpoint./orders.codes.200": 19,
+        "vusers.failed": 0,
+        "vusers.completed": 19
+      },
+      "rates": {
+        "http.request_rate": 100
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1796330171449,
+      "firstHistogramAt": 1796330176655,
+      "lastCounterAt": 1796330179986,
+      "lastHistogramAt": 1796330179767,
+      "firstMetricAt": 1796330171449,
+      "lastMetricAt": 1796330179986,
+      "summaries": {
+        "http.response_time": {
+          "min": 4987,
+          "max": 7917,
+          "count": 19,
+          "mean": 6123.7,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6439.7,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        },
+        "http.response_time.2xx": {
+          "min": 4987,
+          "max": 7917,
+          "count": 19,
+          "mean": 6123.7,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6439.7,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        },
+        "plugins.metrics-by-endpoint.response_time./orders": {
+          "min": 4987,
+          "max": 7917,
+          "count": 19,
+          "mean": 6123.7,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6439.7,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        },
+        "vusers.session_length": {
+          "min": 5029.7,
+          "max": 7942.5,
+          "count": 19,
+          "mean": 6175.8,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6569.8,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 4987,
+          "max": 7917,
+          "count": 19,
+          "mean": 6123.7,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6439.7,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        },
+        "http.response_time.2xx": {
+          "min": 4987,
+          "max": 7917,
+          "count": 19,
+          "mean": 6123.7,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6439.7,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        },
+        "plugins.metrics-by-endpoint.response_time./orders": {
+          "min": 4987,
+          "max": 7917,
+          "count": 19,
+          "mean": 6123.7,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6439.7,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        },
+        "vusers.session_length": {
+          "min": 5029.7,
+          "max": 7942.5,
+          "count": 19,
+          "mean": 6175.8,
+          "p50": 6064.7,
+          "median": 6064.7,
+          "p75": 6569.8,
+          "p90": 7865.6,
+          "p95": 7865.6,
+          "p99": 7865.6,
+          "p999": 7865.6
+        }
+      }
+    },
+    {
+      "period": "1796330180000",
+      "counters": {
+        "vusers.created_by_name.Normal order (unique order_id per request)": 710,
+        "vusers.created": 989,
+        "http.requests": 986,
+        "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 117,
+        "vusers.created_by_name.Normal order, different product": 162,
+        "http.codes.200": 10,
+        "http.responses": 10,
+        "http.downloaded_bytes": 744,
+        "plugins.metrics-by-endpoint./orders.codes.200": 10,
+        "vusers.failed": 307,
+        "vusers.completed": 10,
+        "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 307,
+        "errors.ERR_SOCKET_TIMEOUT": 307
+      },
+      "rates": {
+        "http.request_rate": 100
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1796330180001,
+      "firstHistogramAt": 1796330180625,
+      "lastCounterAt": 1796330189998,
+      "lastHistogramAt": 1796330186691,
+      "firstMetricAt": 1796330180001,
+      "lastMetricAt": 1796330189998,
+      "summaries": {
+        "http.response_time": {
+          "min": 8828,
+          "max": 14707,
+          "count": 10,
+          "mean": 13018.6,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14332.3,
+          "p95": 14332.3,
+          "p99": 14332.3,
+          "p999": 14332.3
+        },
+        "http.response_time.2xx": {
+          "min": 8828,
+          "max": 14707,
+          "count": 10,
+          "mean": 13018.6,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14332.3,
+          "p95": 14332.3,
+          "p99": 14332.3,
+          "p999": 14332.3
+        },
+        "plugins.metrics-by-endpoint.response_time./orders": {
+          "min": 8828,
+          "max": 14707,
+          "count": 10,
+          "mean": 13018.6,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14332.3,
+          "p95": 14332.3,
+          "p99": 14332.3,
+          "p999": 14332.3
+        },
+        "vusers.session_length": {
+          "min": 8851.5,
+          "max": 14826.4,
+          "count": 10,
+          "mean": 13098.3,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14621.8,
+          "p95": 14621.8,
+          "p99": 14621.8,
+          "p999": 14621.8
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 8828,
+          "max": 14707,
+          "count": 10,
+          "mean": 13018.6,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14332.3,
+          "p95": 14332.3,
+          "p99": 14332.3,
+          "p999": 14332.3
+        },
+        "http.response_time.2xx": {
+          "min": 8828,
+          "max": 14707,
+          "count": 10,
+          "mean": 13018.6,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14332.3,
+          "p95": 14332.3,
+          "p99": 14332.3,
+          "p999": 14332.3
+        },
+        "plugins.metrics-by-endpoint.response_time./orders": {
+          "min": 8828,
+          "max": 14707,
+          "count": 10,
+          "mean": 13018.6,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14332.3,
+          "p95": 14332.3,
+          "p99": 14332.3,
+          "p999": 14332.3
+        },
+        "vusers.session_length": {
+          "min": 8851.5,
+          "max": 14826.4,
+          "count": 10,
+          "mean": 13098.3,
+          "p50": 13770.3,
+          "median": 13770.3,
+          "p75": 14332.3,
+          "p90": 14621.8,
+          "p95": 14621.8,
+          "p99": 14621.8,
+          "p999": 14621.8
+        }
+      }
+    },
+    {
+      "period": "1796330190000",
+      "counters": {
+        "http.requests": 1013,
+        "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 1000,
+        "errors.ERR_SOCKET_TIMEOUT": 1000,
+        "vusers.failed": 1000,
+        "vusers.created_by_name.Normal order (unique order_id per request)": 707,
+        "vusers.created": 1011,
+        "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 101,
+        "vusers.created_by_name.Normal order, different product": 203
+      },
+      "rates": {
+        "http.request_rate": 101
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1796330190001,
+      "lastCounterAt": 1796330199994,
+      "firstMetricAt": 1796330190001,
+      "lastMetricAt": 1796330199994,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1796330200000",
+      "counters": {
+        "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 995,
+        "errors.ERR_SOCKET_TIMEOUT": 995,
+        "vusers.failed": 995,
+        "vusers.created_by_name.Normal order (unique order_id per request)": 706,
+        "vusers.created": 1000,
+        "http.requests": 1001,
+        "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 102,
+        "vusers.created_by_name.Normal order, different product": 192
+      },
+      "rates": {
+        "http.request_rate": 100
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1796330200000,
+      "lastCounterAt": 1796330209997,
+      "firstMetricAt": 1796330200000,
+      "lastMetricAt": 1796330209997,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1796330210000",
+      "counters": {
+        "vusers.created_by_name.Normal order (unique order_id per request)": 699,
+        "vusers.created": 1002,
+        "http.requests": 1002,
+        "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 1010,
+        "errors.ERR_SOCKET_TIMEOUT": 1010,
+        "vusers.failed": 1010,
+        "vusers.created_by_name.Normal order, different product": 200,
+        "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 103
+      },
+      "rates": {
+        "http.request_rate": 100
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1796330210000,
+      "lastCounterAt": 1796330219996,
+      "firstMetricAt": 1796330210000,
+      "lastMetricAt": 1796330219996,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1796330220000",
+      "counters": {
+        "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 1000,
+        "errors.ERR_SOCKET_TIMEOUT": 1000,
+        "vusers.failed": 1000,
+        "vusers.created_by_name.Normal order (unique order_id per request)": 708,
+        "vusers.created": 1001,
+        "http.requests": 1001,
+        "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 107,
+        "vusers.created_by_name.Normal order, different product": 186
+      },
+      "rates": {
+        "http.request_rate": 100
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1796330220000,
+      "lastCounterAt": 1796330229996,
+      "firstMetricAt": 1796330220000,
+      "lastMetricAt": 1796330229996,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1796330230000",
+      "counters": {
+        "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 1000,
+        "errors.ERR_SOCKET_TIMEOUT": 1000,
+        "vusers.failed": 1000,
+        "vusers.created_by_name.Normal order, different product": 34,
+        "vusers.created": 156,
+        "http.requests": 156,
+        "vusers.created_by_name.Normal order (unique order_id per request)": 107,
+        "vusers.created_by_name.Duplicate order (idempotency test - Scenario B)": 15
+      },
+      "rates": {
+        "http.request_rate": 107
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1796330230000,
+      "lastCounterAt": 1796330239990,
+      "firstMetricAt": 1796330230000,
+      "lastMetricAt": 1796330239990,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1796330240000",
+      "counters": {
+        "plugins.metrics-by-endpoint./orders.errors.ERR_SOCKET_TIMEOUT": 659,
+        "errors.ERR_SOCKET_TIMEOUT": 659,
+        "vusers.failed": 659
+      },
+      "rates": {},
+      "firstCounterAt": 1796330240002,
+      "lastCounterAt": 1796330246707,
+      "firstMetricAt": 1796330240002,
+      "lastMetricAt": 1796330246707,
+      "summaries": {},
+      "histograms": {}
+    }
+  ]
+}

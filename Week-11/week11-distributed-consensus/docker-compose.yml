@@ -1,0 +1,95 @@
+# Info7375 Week 11 local dev stack.
+#
+# Uses a real postgres:15 container for OrderService's database, same
+# as every prior week (Weeks 4 and 6 both ran Postgres locally, never
+# SQLite). This matters more this week than any prior week: SQLite's
+# whole-database write lock produces a hang, not a clean error, under
+# the exact kind of concurrent-duplicate-submission load Scenario B
+# is built to test. Aurora Postgres in production does proper
+# row-level locking - local dev needs to match that concurrency model,
+# not paper over it with a lighter-weight embedded database.
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders_admin
+      POSTGRES_PASSWORD: localdevpassword
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders_admin -d orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  inventory_service:
+    build:
+      context: ./services/inventory_service
+    ports:
+      - "8003:8003"
+    environment:
+      USE_DYNAMODB: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  payment_service:
+    build:
+      context: ./services/payment_service
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  shipping_service:
+    build:
+      context: ./services/shipping_service
+    ports:
+      - "8002:8002"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  order_service:
+    build:
+      context: ./services/order_service
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      inventory_service:
+        condition: service_healthy
+      payment_service:
+        condition: service_healthy
+      shipping_service:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: orders
+      DB_USER: orders_admin
+      DB_PASS: localdevpassword
+      INVENTORY_URL: "http://inventory_service:8003"
+      PAYMENT_URL: "http://payment_service:8001"
+      SHIPPING_URL: "http://shipping_service:8002"
+      RECOVERY_INTERVAL_S: "10"
+      RECOVERY_STALE_S: "15"
+      # SNS_TOPIC_ARN intentionally unset locally - the outbox poller
+      # falls back to logging "[outbox] would publish: ..." to stdout,
+      # which is enough to see the pattern working without needing
+      # real SNS/SQS on a laptop.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3

@@ -1,0 +1,438 @@
+###########################
+# Setup
+###########################
+source .design/bin/activate
+cd Lecture\ 11
+cd week11-distributed-consensus
+docker compose up --build
+
+# ddocker-compose.yml:
+healthcheck:
+  test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+  interval: 15s
+
+# debugging
+docker compose ps #docker-compose processes
+docker compose logs order_service | grep -iE "error|traceback|exception"
+
+# Manual health checks¶
+curl -s http://localhost:8000/health   # OrderService
+curl -s http://localhost:8003/health   # InventoryService
+curl -s http://localhost:8001/health   # PaymentService
+curl -s http://localhost:8002/health   # ShippingService
+
+# Complete order
+curl -s -X POST http://localhost:8000/orders \
+  -H 'Content-Type: application/json' \
+  -d '{"product_id":"p-1001","qty":1,"amount":25.99}' | python3 -m json.tool
+# Expect "status": "COMPLETED"
+
+# pull the saga trace to see all three steps:
+ORDER_ID=<paste the order_id from above>
+curl -s http://localhost:8000/orders/$ORDER_ID/saga | python3 -m json.tool
+
+# Dynamic function invocation
+arg.func(arg) # standard argparse pattern for dispatching to subcommands without a big if/elif chain
+sub = parser.add_subparsers(dest="command", required=True)
+python3 break_scenarios.py submit-order --public-alb-dns localhost:8000 \
+    --product-id p-1001 --qty 1 --amount 20.0
+
+# InventoryServiceproduct_id	name
+p-1001	Trail Running Shoes
+p-1002	Insulated Water Bottle
+p-1003	Packable Rain Jacket
+p-1004	Trekking Poles (Pair)
+
+# InventoryService:
+curl -s http://localhost:8003/products/p-1001 | python3 -m json.tool
+
+
+
+#####################
+# happy path workflow
+#####################
+# Happy path
+python3 scripts/break_scenarios.py submit-order \
+  --public-alb-dns localhost:8000 --product-id p-1001 --qty 1 --amount 20.0
+
+- Your order `ab06fa9c-...` completed successfully.
+- When `_finalize_order` ran, it wrote two things in the same Postgres transaction: the order's status change to `COMPLETED`, and a row in the `outbox_events` table saying "*an OrderCompleted event happened for this order*". Same commit, so either both landed or neither did — no window where the order is `COMPLETED` but nobody downstream would ever find out.
+- A background thread in `OrderService` (`_outbox_poller_loop`) polls that table every `OUTBOX_POLL_INTERVAL_S `seconds (5s locally) looking for unpublished rows.
+- It found your row and called `_publish_event(event)`.
+- Inside `_publish_event`, there's a branch on SNS_TOPIC_ARN:
+if SNS_TOPIC_ARN:
+    sns.publish(...)
+else:
+    print("[outbox] would publish: {}".format(body))
+
+# poll the outbox table directly in Postgres:
+docker compose exec postgres psql -U orders_admin -d orders -c \
+    "SELECT event_type, order_id, published FROM outbox_events;"
+
+# 1. onfirm nothing is left in a fail-mode state
+curl -s http://localhost:8000/admin/state | python3 -m json.tool
+
+# # 2. pull the full saga trace and confirm all three steps show ok:true
+ORDER_ID=<paste from the response above>
+curl -s http://localhost:8000/orders/$ORDER_ID/saga | python3 -m json.tool
+
+
+############################################################################
+# LOCAL Break Scenario A: Partial failure mid-SAGA, compensating transaction
+############################################################################
+Force the last step (shipping) to fail after inventory and payment have already 
+succeeded, so you get to watch both compensations fire.
+
+# 1. Check stock before, so you have a baseline to compare against:
+curl -s http://localhost:8003/products/p-1001 | python3 -m json.tool
+
+# 2. Turn on shipping failure:
+python3 scripts/break_scenarios.py ship-fail-on --internal-alb-dns localhost
+
+# 3. Submit an order:
+python3 scripts/break_scenarios.py submit-order \
+  --public-alb-dns localhost:8000 --product-id p-1001 --qty 2 --amount 40.0
+
+# 4.  Pull the full saga trace:
+python3 scripts/break_scenarios.py saga-state --public-alb-dns localhost:8000 --order-id <paste order_id>
+
+# 5. Turn shipping back off:
+python3 scripts/break_scenarios.py ship-fail-off --internal-alb-dns localhost
+
+# 6. Confirm the compensation actually happened, not just that the API says it did:
+curl -s http://localhost:8003/products/p-1001 | python3 -m json.tool
+
+# The order status was COMPENSATED, not COMPLETED! 
+# The sale never happened. Nothing was ever "sold" - 
+# here's the actual sequence:
+
+Stock starts at 498
+reserve_inventory runs 
+ decrements 2 units 
+ stock briefly at 496
+charge_payment runs 
+ succeeds, charge_id: ae91d207-...
+create_shipment runs 
+ fails (you had ship-fail-on)
+Orchestrator catches the failure and compensates in reverse: refunds the payment (ae91d207-..., confirmed in compensation_results.payment), then releases the 2 reserved units back to inventory (compensation_results.inventory)
+Stock returns to 498
+So 498 
+ 498 isn't "nothing happened", it's "something happened and got fully undone"
+
+
+########################################################
+# LOCAL Break scenario B: idempotency is deduping orders
+########################################################
+# 1. Reset everything to a clean baseline
+python3 scripts/seed.py --public-alb-dns localhost:8000 --internal-alb-dns localhost
+# This should print reset confirmations from all four services and put every product 
+# back to stock_count: 500.
+
+# Verify stock
+# Single product (what you'll mostly want here)
+curl -s http://localhost:8003/products/p-1002 | python3 -m json.tool
+# All four at once handy right after the load test, since it touched p-1001, p-1002, and p-1003:
+curl -s http://localhost:8003/products | python3 -m json.tool
+
+# 2. Sequential duplicate test first (the simple case) - same `order_id` submitted twice, one after the other:
+python3 scripts/break_scenarios.py submit-order --public-alb-dns localhost:8000 \
+  --product-id p-1002 --qty 1 --amount 20.0 --order-id sequential-retry-test
+
+python3 scripts/break_scenarios.py submit-order --public-alb-dns localhost:8000 \
+  --product-id p-1002 --qty 1 --amount 20.0 --order-id sequential-retry-test
+
+# 3. Server-generated ID, captured and reused:
+RESP=$(python3 scripts/break_scenarios.py submit-order --public-alb-dns localhost:8000 \
+  --product-id p-1002 --qty 1 --amount 20.0)
+echo "$RESP"
+# manually copy the order_id from the printed body, then:
+python3 scripts/break_scenarios.py submit-order --public-alb-dns localhost:8000 \
+  --product-id p-1002 --qty 1 --amount 20.0 --order-id <paste captured order_id>
+
+# 4. Identical order UUIDs generated by two distinct clients??
+# services/order_service/main.py: if existing is not None:
+# just assumes a matching `order_id` means `"same request"`, and hands back 
+# whatever the first order was, no matter what the second request actually 
+# asked for
+# HOMEWORK??
+
+# 5. Confirm it only actually happened once
+curl -s http://localhost:8003/products/p-1002 | python3 -m json.tool
+
+# 6. Artillery
+# artillery run load-test/load-test.yml --target http://localhost:8000 \
+    --output scenario-b-v1.json
+
+# - 70% (~4,200 requests) $\rightarrow$ each generates its own fresh `order_id` (no `order_id` in the JSON body → server auto-generates a UUID) → these are all genuinely distinct orders for p-1001
+# - 20% (~1,200 requests) $\rightarrow$ same idea, distinct orders for `p-1003`
+# - 10% (~600 requests) $\rightarrow$ every single one of these 600 requests sends the literal string `"fixed-idempotency-test-id"` as `order_id`
+
+curl -s http://localhost:8003/products | python3 -m json.tool  
+
+# 7. Artillery containment
+artillery run load-test/load-test-containment.yml --target http://localhost:8000 \
+    --output scenario-b-v2.json
+curl -s http://localhost:8003/products | python3 -m json.tool  
+curl -s http://localhost:8003/products/p-1002 | python3 -m json.tool
+
+# 8. Final Note: Intentional double order
+# What if a user ***wants*** to order the same product id twice, one after the other?
+# The system already handles this correctly, b
+# because the *dedup* key is `order_id`, not `product_id`!
+# `order_id = req.order_id or str(uuid.uuid4())` — if you don't pass `order_id` in the
+# request body, a fresh UUID is generated every single call. So:
+python3 scripts/break_scenarios.py submit-order --public-alb-dns localhost:8000 \
+  --product-id p-1002 --qty 1 --amount 20.0
+# order_id: <uuid A>, status: COMPLETED, stock 500 -> 499
+
+python3 scripts/break_scenarios.py submit-order --public-alb-dns localhost:8000 \
+  --product-id p-1002 --qty 1 --amount 20.0
+# order_id: <uuid B>, status: COMPLETED, stock 499 -> 498
+
+# Two genuinely *separate* purchases, two different `order_id`s, two full 
+# independent saga runs, two separate charges, two separate reservations. 
+# Nothing gets deduped*! This is exactly what should happen - someone buying 
+# two water bottles in two separate transactions is not a retry.
+# The resubmitted: true path only fires when the caller explicitly supplies 
+# the same order_id on both calls, like in the sequential/duplicate test
+
+
+
+##############################################
+# LOCAL Break scenario C: Compensation failure
+##############################################
+python3 scripts/seed.py --public-alb-dns localhost:8000 --internal-alb-dns localhost
+python3 scripts/break_scenarios.py ship-fail-on --internal-alb-dns localhost
+python3 scripts/break_scenarios.py refund-fail-on --internal-alb-dns localhost
+python3 scripts/break_scenarios.py submit-order \
+  --public-alb-dns localhost:8000 --product-id p-1003 --qty 1 --amount 15.0
+# expect "status": "COMPENSATION_FAILED" - not COMPENSATED. Note the order_id
+# Pull the saga trace¶
+python3 scripts/break_scenarios.py saga-state --public-alb-dns localhost:8000 --order-id <paste order_id>
+# inventory should show "ok": true - that compensation had nothing standing in its way, so it succeeded
+# payment should show "ok": false - the refund call itself hit REFUND_FAIL_MODE and failed
+# This is the key thing Scenario C demonstrates that A didn't: compensations aren't 
+# all-or-nothing as a group.
+
+# Confirm what that partial compensation actually left behind¶
+# Check both sides directly, don't just trust the saga's self-report:
+curl -s http://localhost:8003/products/p-1003 | python3 -m json.tool
+# stock should be back to normal - inventory compensation worked
+# see it directly:
+docker compose exec postgres psql -U orders_admin -d orders -c \
+  "SELECT id, status FROM orders WHERE status = 'COMPENSATION_FAILED';"
+docker compose exec postgres psql -U orders_admin -d orders -c \
+  "SELECT event_type, payload FROM outbox_events WHERE order_id = 'ca1b7509-2df8-4a4c-95da-60a6638bfae6';"
+
+# Turn both back off¶
+python3 scripts/break_scenarios.py refund-fail-off --internal-alb-dns localhost
+python3 scripts/break_scenarios.py ship-fail-off --internal-alb-dns localhost
+
+
+#####################################################
+# LOCAL Break scenario D: Orchestrator crash mid-SAGA
+#####################################################
+python3 scripts/seed.py --public-alb-dns localhost:8000 --internal-alb-dns localhost
+python3 scripts/break_scenarios.py crash-after --public-alb-dns localhost:8000 --step payment
+python3 scripts/break_scenarios.py submit-order \
+  --public-alb-dns localhost:8000 --product-id p-1004 --qty 1 --amount 30.0 --order-id crash-demo-1
+docker compose ps
+docker compose start order_service
+# wait ~20-25s
+docker compose logs order_service | grep -i recovery
+python3 scripts/break_scenarios.py saga-state --public-alb-dns localhost:8000 --order-id crash-demo-1
+
+
+#####################################################
+# AWS deploy
+#####################################################
+cd cdk
+pip install -r requirements.txt
+# option pip install -r requirements.txt --break-system-packages
+cdk synth      # cheap correctness check first
+cdk deploy     # 15-20 minutes - Aurora is the slow part
+
+aws cloudformation describe-stacks --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs" --output table
+
+export PUBLIC_ALB_DNS=$(aws cloudformation describe-stacks \
+  --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs[?OutputKey=='PublicAlbDnsName'].OutputValue" --output text)
+export INTERNAL_ALB_DNS=$(aws cloudformation describe-stacks \
+  --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs[?OutputKey=='InternalAlbDnsName'].OutputValue" --output text)
+
+echo "OrderService: http://$PUBLIC_ALB_DNS"
+echo "Internal: http://$INTERNAL_ALB_DNS"
+
+curl -s http://$PUBLIC_ALB_DNS/health
+
+curl -s http://$INTERNAL_ALB_DNS:8003/health
+curl -s http://$INTERNAL_ALB_DNS:8001/health
+curl -s http://$INTERNAL_ALB_DNS:8002/health
+
+export CLUSTER_NAME=$(aws cloudformation describe-stacks \
+  --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs[?OutputKey=='ClusterName'].OutputValue" --output text)
+aws ecs list-services --cluster $CLUSTER_NAME --output table
+# Get the real service name for OrderService (just the last segment after the last /) and export it to env var ORDER_SERVICE_NAME
+export ORDER_SERVICE_NAME=...
+# e.g.: export ORDER_SERVICE_NAME="Week11DistributedConsensusStack-OrderServiceService7C797B36-LFSdTgPx0JYE"
+aws ecs list-tasks --cluster $CLUSTER_NAME --service-name $ORDER_SERVICE_NAME
+export ORDER_TASK_ARN=$(aws ecs list-tasks --cluster $CLUSTER_NAME --service-name $ORDER_SERVICE_NAME --query "taskArns[0]" --output text)
+aws ecs execute-command \
+  --cluster $CLUSTER_NAME \
+  --task $ORDER_TASK_ARN \
+  --container OrderServiceContainer \
+  --interactive \
+  --command "/bin/bash"
+echo $INVENTORY_URL
+curl $INVENTORY_URL/health
+curl $INVENTORY_URL/products
+curl $PAYMENT_URL/health
+curl $SHIPPING_URL/health
+
+curl -s -X POST $INVENTORY_URL/admin/reset
+curl -s -X POST $PAYMENT_URL/admin/reset
+curl -s -X POST $SHIPPING_URL/admin/reset
+curl -s $INVENTORY_URL/products/p-1001
+
+curl -s -X POST http://localhost:8000/orders \
+  -H 'Content-Type: application/json' \
+  -d '{"product_id":"p-1001","qty":1,"amount":25.99}' | python3 -m json.tool 2>/dev/null || curl -s -X POST http://localhost:8000/orders -H 'Content-Type: application/json' -d '{"product_id":"p-1001","qty":1,"amount":25.99}'
+curl -s http://localhost:8000/orders/<paste-order_id>/saga
+curl -s $INVENTORY_URL/products/p-1001
+
+
+#######################################
+# BREAK SCENARIO A
+#######################################
+cdk deploy     # 15-20 minutes - Aurora is the slow part
+
+# Poll status from a second terminal:
+aws cloudformation describe-stacks --stack-name Week11DistributedConsensusStack --query "Stacks[0].StackStatus" --output text
+
+# Or watch resource-by-resource if you want to confirm Aurora specifically is the thing still moving:
+aws cloudformation describe-stack-events --stack-name Week11DistributedConsensusStack --max-items 10 --query "StackEvents[].[Timestamp,LogicalResourceId,ResourceStatus]" --output table
+
+export PUBLIC_ALB_DNS=$(aws cloudformation describe-stacks \
+  --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs[?OutputKey=='PublicAlbDnsName'].OutputValue" --output text)
+
+echo "OrderService: http://$PUBLIC_ALB_DNS"
+curl -s http://$PUBLIC_ALB_DNS/health
+export CLUSTER_NAME=$(aws cloudformation describe-stacks \
+  --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs[?OutputKey=='ClusterName'].OutputValue" --output text)
+
+aws ecs list-services --cluster $CLUSTER_NAME --output table
+#Get the real service name for OrderService (just the last segment after the last /) 
+#and export it to env var ORDER_SERVICE_NAME:
+export ORDER_SERVICE_NAME=
+
+# List tasks for that service, this gives you a task ARN/ID, 
+# different from the service ARN
+aws ecs list-tasks --cluster $CLUSTER_NAME --service-name $ORDER_SERVICE_NAME
+
+export ORDER_TASK_ARN=$(aws ecs list-tasks --cluster $CLUSTER_NAME --service-name $ORDER_SERVICE_NAME --query "taskArns[0]" --output text)
+aws ecs execute-command \
+  --cluster $CLUSTER_NAME \
+  --task $ORDER_TASK_ARN \
+  --container OrderServiceContainer \
+  --interactive \
+  --command "/bin/bash"
+
+curl $INVENTORY_URL/health
+curl $INVENTORY_URL/products
+curl $PAYMENT_URL/health
+curl $SHIPPING_URL/health
+
+# to reset if needed:
+curl -s -X POST $INVENTORY_URL/admin/reset
+curl -s -X POST $PAYMENT_URL/admin/reset
+curl -s -X POST $SHIPPING_URL/admin/reset
+curl -s -X POST http://localhost:8000/admin/reset
+curl -s $INVENTORY_URL/products
+
+# Dino option (students can find out only by reading code):
+# Fron laptop (not OrderService container)
+curl -s -X POST http://$PUBLIC_ALB_DNS/admin/reset-all | python3 -m json.tool
+# All four should show status: 200.
+
+# Turn on shipping failure: This simulates a problem in shipping the customer's purchase.
+curl -s -X POST "$SHIPPING_URL/admin/fail-mode?enabled=true"
+
+# Submit an order until it is COMPENSATED (reaches the right task)
+curl -s -X POST http://localhost:8000/orders -H 'Content-Type: application/json' \
+  -d '{"product_id":"p-1001","qty":2,"amount":40.0}'
+
+# Pull the saga trace:
+curl -s http://localhost:8000/orders/<order_id>/saga
+
+# Since there was compensation, confirm the compensation actually restored stock, 
+# refunded payment, etc. real DynamoDB, not just the local dict:
+curl -s $INVENTORY_URL/products/p-1001
+
+# Turn shipping failure back off:
+curl -s -X POST "$SHIPPING_URL/admin/fail-mode?enabled=false"
+
+
+#######################################
+# BREAK SCENARIO B
+#######################################
+# reset inventory from within `Order Service` container:
+curl -s -X POST $INVENTORY_URL/admin/reset
+curl -s -X POST $PAYMENT_URL/admin/reset
+curl -s -X POST $SHIPPING_URL/admin/reset
+curl -s -X POST http://localhost:8000/admin/reset
+curl -s $INVENTORY_URL/products
+
+artillery run load-test/load-test.yml --target http://$PUBLIC_ALB_DNS --output artillery1.json
+# gather/read the summary
+
+#curl -s -X POST http://localhost:8000/admin/reset-all
+curl -s -X POST $INVENTORY_URL/admin/reset
+curl -s -X POST $PAYMENT_URL/admin/reset
+curl -s -X POST $SHIPPING_URL/admin/reset
+curl -s -X POST http://localhost:8000/admin/reset
+curl -s $INVENTORY_URL/products
+
+artillery run load-test/load-test-containment.yml --target http://$PUBLIC_ALB_DNS --output artillery2.json
+# gather/read the summary
+
+
+######################################
+# ECS exec into OrderService container
+######################################
+export CLUSTER_NAME=$(aws cloudformation describe-stacks \
+  --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs[?OutputKey=='ClusterName'].OutputValue" --output text)
+
+export ORDER_SERVICE_NAME=$(aws cloudformation describe-stacks \
+  --stack-name Week11DistributedConsensusStack \
+  --query "Stacks[0].Outputs[?OutputKey=='OrderServiceEcsServiceName'].OutputValue" --output text)
+
+export ORDER_TASK_ARN=$(aws ecs list-tasks --cluster $CLUSTER_NAME --service-name $ORDER_SERVICE_NAME --query "taskArns[0]" --output text)
+
+echo "cluster: $CLUSTER_NAME"
+echo "task: $ORDER_TASK_ARN"
+
+aws ecs list-services --cluster $CLUSTER_NAME --output table
+# That'll show you the real service ARNs directly - look for the one containing 
+# OrderService in its name, and take everything after the last /. Set it manually:
+
+export ORDER_SERVICE_NAME="<paste-the-real-name-here>"
+
+export ORDER_TASK_ARN=$(aws ecs list-tasks --cluster $CLUSTER_NAME --service-name $ORDER_SERVICE_NAME --query "taskArns[0]" --output text)
+echo "task: $ORDER_TASK_ARN"
+
+aws ecs execute-command \
+  --cluster $CLUSTER_NAME \                              
+  --task $ORDER_TASK_ARN \  
+  --container OrderServiceContainer \
+  --interactive \
+  --command "/bin/bash"
+
+
+
+

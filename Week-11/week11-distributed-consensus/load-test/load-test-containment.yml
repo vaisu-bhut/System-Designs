@@ -1,0 +1,61 @@
+# Info7375 Week 11 - 5 arrivals/second
+#
+# Run BOTH load-test.yml and load-test-containment.yml for Scenario B,
+# same as every prior week that injects a downstream failure. At
+# 100/s (load-test.yml), OrderService's single Fargate task
+# (desired_count=1, cpu=512) genuinely cannot keep up with the
+# combination of high arrival rate and three sequential downstream
+# calls per order - this is a real capacity limit, not a bug, and
+# it's Week 3/4's lesson, not this one. At 5/s, the system should
+# stay within its real sustainable throughput, making the
+# fail-mode ON / fail-mode OFF transition and the SAGA compensation
+# behavior visible as a clean signal, not buried under queuing
+# collapse. If you still see high client-side timeout rates at this
+# rate, the bottleneck is not arrival volume - check
+# CPUUtilization on OrderService next.
+#
+# Usage:
+#   artillery run load-test-containment.yml --target http://<public-alb-dns>
+
+# ~dk
+# (from arrivalRate: 20 down to 5)
+config:
+  target: "https://REPLACE_WITH_CLOUDFRONT_DOMAIN"
+  phases:
+    - duration: 60
+      arrivalRate: 5
+      name: "5 arrivals/second - clean race observation"
+  http:
+    timeout: 15
+
+scenarios:
+  - name: "Normal order (unique order_id per request)"
+    weight: 70
+    flow:
+      - post:
+          url: "/orders"
+          json:
+            product_id: "p-1001"
+            qty: 1
+            amount: 25.99
+
+  - name: "Normal order, different product"
+    weight: 20
+    flow:
+      - post:
+          url: "/orders"
+          json:
+            product_id: "p-1003"
+            qty: 1
+            amount: 89.99
+
+  - name: "Duplicate order (idempotency test - Scenario B)"
+    weight: 10
+    flow:
+      - post:
+          url: "/orders"
+          json:
+            order_id: "fixed-idempotency-test-id"
+            product_id: "p-1002"
+            qty: 1
+            amount: 24.99
