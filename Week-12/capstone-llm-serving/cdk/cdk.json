@@ -1,5 +1,5 @@
 {
-  "app": "python3 app.py",
+  "app": "python app.py",
   "context": {
     "model_bucket": "info7375-models-dinokonstantopoulos",
     "model_key": "models/Qwen3.5-2B-Q4_K_M.gguf"

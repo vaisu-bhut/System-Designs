@@ -57,6 +57,7 @@ cdk.context.json
 Week-9/day500k/
 day500k/
 *.csv.gz
+*.gguf
 
 # --- Distribution / Packaging ---
 build/
