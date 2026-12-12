@@ -1,17 +1,17 @@
-"""INFO7375 capstone: LLM serving stack ("Design Claude" core).
+"""INFO7375 capstone: LLM serving stack ("Design Claude" core + GPU + Extensions).
 
 Architecture:
-  Internet -> public ALB :80 -> Gateway (FastAPI, Fargate) -> internal ALB :8080
-           -> Inference (llama.cpp llama-server, Fargate, CPU only)
-
-The model file (GGUF) lives in an S3 bucket that is NOT managed by this stack,
-so it survives cdk destroy and you do not re-upload ~1.3 GB every session.
-An init container (ModelFetcher) copies the model from S3 into a task-local
-volume before llama-server starts.
+  Client / Artillery -> CloudFront (S3 UI + /v1/* -> Public ALB :80)
+                     -> Gateway (FastAPI, Fargate, AutoScaling)
+                     -> Internal ALB :8080 (Least Outstanding Requests)
+                     -> Inference (llama-server, ECS GPU EC2 or Fargate CPU)
+  State & Async:
+                     -> DynamoDB (Sessions, User Memory, Usage Totals)
+                     -> SQS -> Lambda (Async Telemetry & Safety Audit)
 
 Every value marked SPEC: is a design decision. Override any of them at deploy
 time without editing this file, for example:
-  cdk deploy -c inference_slots=1 -c alb_idle_timeout_s=15
+  cdk deploy -c use_gpu=false -c inference_slots=4
 """
 import os
 
@@ -20,22 +20,32 @@ from aws_cdk import (
     Duration,
     RemovalPolicy,
     Stack,
+    aws_autoscaling as autoscaling,
+    aws_cloudfront as cloudfront,
+    aws_cloudfront_origins as origins,
     aws_cloudwatch as cw,
+    aws_dynamodb as dynamodb,
     aws_ec2 as ec2,
     aws_ecr_assets as ecr_assets,
     aws_ecs as ecs,
     aws_elasticloadbalancingv2 as elbv2,
+    aws_iam as iam,
+    aws_lambda as _lambda,
+    aws_lambda_event_sources as lambda_events,
     aws_logs as logs,
     aws_s3 as s3,
+    aws_s3_deployment as s3deploy,
+    aws_sqs as sqs,
 )
 from constructs import Construct
 
 # Explicit mapping: CDK construct name -> services/ directory.
-# Do not derive directory names with string manipulation (see Week 4 notes).
 SERVICE_DIRS = {
     "Gateway": "gateway",
     "Inference": "inference",
     "ModelFetcher": "model_fetcher",
+    "TelemetryLambda": "telemetry_lambda",
+    "Ui": "ui",
 }
 SERVICES_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "services")
 
@@ -43,20 +53,26 @@ METRIC_NAMESPACE = "INFO7375/LLM"
 
 # SPEC defaults. Each one can be overridden with -c name=value.
 DEFAULTS = {
+    # Compute mode
+    "use_gpu": "true",                # SPEC: true (ECS GPU EC2) | false (Fargate CPU)
+    "gpu_instance_type": "g4dn.xlarge",  # SPEC: T4 GPU (~$0.53/hr)
     # Inference tier sizing
-    "inference_cpu": "4096",          # SPEC: Fargate vCPU units (4096 = 4 vCPU)
+    "inference_cpu": "4096",          # SPEC: vCPU units (4096 = 4 vCPU)
     "inference_memory": "8192",       # SPEC: MiB. Model + KV cache must fit.
     "inference_count": "1",           # SPEC: number of inference tasks
-    "inference_slots": "4",           # SPEC: llama-server --parallel (decode slots)
-    "inference_ctx": "8192",          # SPEC: total --ctx-size, SPLIT across slots
+    "inference_slots": "8",           # SPEC: llama-server --parallel (decode slots)
+    "inference_ctx": "16384",         # SPEC: total --ctx-size, SPLIT across slots
     "inference_threads": "4",         # SPEC: --threads, usually = vCPU count
     # Gateway tier sizing and behavior
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
     "gateway_count": "1",             # SPEC
     "inference_read_timeout_s": "60", # SPEC: max silence between upstream chunks
-    "safety_mode": "off",             # SPEC: off | input | input_output
-    "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode (Break bonus)
+    "safety_mode": "input_output",    # SPEC: off | input | input_output
+    "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode
+    "rate_limit_tpm": "24000",        # SPEC: tokens per minute per user
+    "rate_limit_burst": "6000",       # SPEC: burst token capacity
+    "max_tokens_cap": "1024",         # SPEC: max output tokens per request
     # Network / lifecycle
     "alb_idle_timeout_s": "60",       # SPEC: applies to BOTH ALBs
     "health_grace_s": "240",          # SPEC: seconds before ECS trusts health checks
@@ -74,6 +90,10 @@ class LlmServingStack(Stack):
         def ctx_int(name: str) -> int:
             return int(ctx(name))
 
+        def ctx_bool(name: str) -> bool:
+            return ctx(name).lower() == "true"
+
+        use_gpu = ctx_bool("use_gpu")
         model_bucket_name = self.node.try_get_context("model_bucket")
         model_key = self.node.try_get_context("model_key")
         if not model_bucket_name or model_bucket_name.startswith("REPLACE"):
@@ -93,10 +113,11 @@ class LlmServingStack(Stack):
             operating_system_family=ecs.OperatingSystemFamily.LINUX,
         )
 
-        def image_for(service: str) -> ecs.ContainerImage:
+        def image_for(service: str, build_args: dict = None) -> ecs.ContainerImage:
             return ecs.ContainerImage.from_asset(
                 os.path.join(SERVICES_ROOT, SERVICE_DIRS[service]),
                 platform=ecr_assets.Platform.LINUX_AMD64,
+                build_args=build_args or {},
             )
 
         def log_group(name: str) -> logs.LogGroup:
@@ -110,27 +131,108 @@ class LlmServingStack(Stack):
         idle_timeout = Duration.seconds(ctx_int("alb_idle_timeout_s"))
 
         # ------------------------------------------------------------------
-        # Inference tier: ModelFetcher (init) + llama-server
+        # State & Async Telemetry (Week 5 & 6: DynamoDB + SQS -> Lambda)
+        # ------------------------------------------------------------------
+        conversations_table = dynamodb.Table(
+            self,
+            "ConversationsTable",
+            partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+
+        telemetry_queue = sqs.Queue(
+            self,
+            "TelemetryQueue",
+            retention_period=Duration.days(1),
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+
+        telemetry_fn = _lambda.Function(
+            self,
+            "TelemetryConsumer",
+            runtime=_lambda.Runtime.PYTHON_3_12,
+            handler="handler.handler",
+            code=_lambda.Code.from_asset(os.path.join(SERVICES_ROOT, SERVICE_DIRS["TelemetryLambda"])),
+            environment={"CONVERSATIONS_TABLE": conversations_table.table_name},
+            timeout=Duration.seconds(15),
+        )
+        conversations_table.grant_read_write_data(telemetry_fn)
+        telemetry_fn.add_event_source(lambda_events.SqsEventSource(telemetry_queue, batch_size=10))
+
+        # ------------------------------------------------------------------
+        # Inference tier: ModelFetcher (init) + llama-server (GPU EC2 or CPU Fargate)
         # ------------------------------------------------------------------
         model_bucket = s3.Bucket.from_bucket_name(self, "ModelBucket", model_bucket_name)
-
-        inf_task = ecs.FargateTaskDefinition(
-            self,
-            "InferenceTask",
-            cpu=ctx_int("inference_cpu"),
-            memory_limit_mib=ctx_int("inference_memory"),
-            runtime_platform=x86,
+        inf_logs = log_group("Inference")
+        inf_sg = ec2.SecurityGroup(
+            self, "InferenceSg", vpc=vpc, description="Inference tasks", allow_all_outbound=True
         )
-        # Task-local scratch volume (Fargate ephemeral storage, 20 GiB default).
+
+        if use_gpu:
+            gpu_role = iam.Role(
+                self,
+                "GpuInstanceRole",
+                assumed_by=iam.ServicePrincipal("ec2.amazonaws.com"),
+                managed_policies=[
+                    iam.ManagedPolicy.from_aws_managed_policy_name(
+                        "service-role/AmazonEC2ContainerServiceforEC2Role"
+                    ),
+                    iam.ManagedPolicy.from_aws_managed_policy_name(
+                        "AmazonSSMManagedInstanceCore"
+                    ),
+                ],
+            )
+            gpu_lt = ec2.LaunchTemplate(
+                self,
+                "GpuLaunchTemplate",
+                instance_type=ec2.InstanceType(ctx("gpu_instance_type")),
+                machine_image=ecs.EcsOptimizedImage.amazon_linux2(ecs.AmiHardwareType.GPU),
+                role=gpu_role,
+                security_group=inf_sg,
+                user_data=ec2.UserData.for_linux(),
+            )
+            gpu_asg = autoscaling.AutoScalingGroup(
+                self,
+                "GpuAsg",
+                vpc=vpc,
+                launch_template=gpu_lt,
+                min_capacity=1,
+                max_capacity=2,
+                desired_capacity=ctx_int("inference_count"),
+            )
+            gpu_cp = ecs.AsgCapacityProvider(self, "GpuCapacityProvider", auto_scaling_group=gpu_asg)
+            cluster.add_asg_capacity_provider(gpu_cp)
+
+            inf_task = ecs.Ec2TaskDefinition(
+                self,
+                "InferenceTask",
+                network_mode=ecs.NetworkMode.AWS_VPC,
+            )
+            inf_build_args = {"BASE_IMAGE": "ghcr.io/ggml-org/llama.cpp:server-cuda"}
+            gpu_layers = "99"
+            gpu_count = 1
+        else:
+            inf_task = ecs.FargateTaskDefinition(
+                self,
+                "InferenceTask",
+                cpu=ctx_int("inference_cpu"),
+                memory_limit_mib=ctx_int("inference_memory"),
+                runtime_platform=x86,
+            )
+            inf_build_args = {}
+            gpu_layers = "0"
+            gpu_count = None
+
         inf_task.add_volume(name="models")
         model_bucket.grant_read(inf_task.task_role)
-
-        inf_logs = log_group("Inference")
 
         fetcher = inf_task.add_container(
             "ModelFetcher",
             image=image_for("ModelFetcher"),
             essential=False,
+            memory_limit_mib=1024 if use_gpu else None,
             environment={
                 "MODEL_BUCKET": model_bucket_name,
                 "MODEL_KEY": model_key,
@@ -144,14 +246,17 @@ class LlmServingStack(Stack):
 
         server = inf_task.add_container(
             "Inference",
-            image=image_for("Inference"),
+            image=image_for("Inference", build_args=inf_build_args),
             essential=True,
+            memory_limit_mib=12288 if use_gpu else None,
+            gpu_count=gpu_count,
             environment={
                 "MODEL_PATH": "/models/model.gguf",
                 "LLAMA_PARALLEL": ctx("inference_slots"),
                 "LLAMA_CTX": ctx("inference_ctx"),
                 "LLAMA_THREADS": ctx("inference_threads"),
                 "LLAMA_PORT": "8080",
+                "LLAMA_GPU_LAYERS": gpu_layers,
             },
             port_mappings=[ecs.PortMapping(container_port=8080)],
             logging=ecs.LogDrivers.aws_logs(stream_prefix="inference", log_group=inf_logs),
@@ -166,19 +271,31 @@ class LlmServingStack(Stack):
             )
         )
 
-        inf_sg = ec2.SecurityGroup(
-            self, "InferenceSg", vpc=vpc, description="Inference tasks", allow_all_outbound=True
-        )
-        inf_service = ecs.FargateService(
-            self,
-            "InferenceService",
-            cluster=cluster,
-            task_definition=inf_task,
-            desired_count=ctx_int("inference_count"),
-            security_groups=[inf_sg],
-            enable_execute_command=True,
-            health_check_grace_period=Duration.seconds(ctx_int("health_grace_s")),
-        )
+        if use_gpu:
+            inf_service = ecs.Ec2Service(
+                self,
+                "InferenceService",
+                cluster=cluster,
+                task_definition=inf_task,
+                desired_count=ctx_int("inference_count"),
+                security_groups=[inf_sg],
+                enable_execute_command=True,
+                health_check_grace_period=Duration.seconds(ctx_int("health_grace_s")),
+                capacity_provider_strategies=[
+                    ecs.CapacityProviderStrategy(capacity_provider=gpu_cp.capacity_provider_name, weight=1)
+                ],
+            )
+        else:
+            inf_service = ecs.FargateService(
+                self,
+                "InferenceService",
+                cluster=cluster,
+                task_definition=inf_task,
+                desired_count=ctx_int("inference_count"),
+                security_groups=[inf_sg],
+                enable_execute_command=True,
+                health_check_grace_period=Duration.seconds(ctx_int("health_grace_s")),
+            )
 
         internal_alb = elbv2.ApplicationLoadBalancer(
             self,
@@ -190,10 +307,10 @@ class LlmServingStack(Stack):
         inf_listener = internal_alb.add_listener(
             "InferenceListener",
             port=8080,
-            protocol=elbv2.ApplicationProtocol.HTTP,  # explicit: non-standard port
+            protocol=elbv2.ApplicationProtocol.HTTP,
             open=False,
         )
-        inf_listener.add_targets(
+        inf_tg = inf_listener.add_targets(
             "InferenceTargets",
             port=8080,
             protocol=elbv2.ApplicationProtocol.HTTP,
@@ -203,7 +320,7 @@ class LlmServingStack(Stack):
                 )
             ],
             health_check=elbv2.HealthCheck(
-                path="/health",  # llama-server returns 503 while the model loads
+                path="/health",
                 interval=Duration.seconds(15),
                 timeout=Duration.seconds(5),
                 healthy_threshold_count=2,
@@ -211,10 +328,12 @@ class LlmServingStack(Stack):
             ),
             deregistration_delay=Duration.seconds(30),
         )
+        inf_tg.set_attribute("load_balancing.algorithm.type", "least_outstanding_requests")
 
         # ------------------------------------------------------------------
-        # Gateway tier
+        # Gateway tier (with Auto-Scaling + DynamoDB/SQS permissions)
         # ------------------------------------------------------------------
+        total_slots = ctx_int("inference_slots") * ctx_int("inference_count")
         gw_task = ecs.FargateTaskDefinition(
             self,
             "GatewayTask",
@@ -222,6 +341,9 @@ class LlmServingStack(Stack):
             memory_limit_mib=ctx_int("gateway_memory"),
             runtime_platform=x86,
         )
+        conversations_table.grant_read_write_data(gw_task.task_role)
+        telemetry_queue.grant_send_messages(gw_task.task_role)
+
         gw_task.add_container(
             "Gateway",
             image=image_for("Gateway"),
@@ -233,6 +355,13 @@ class LlmServingStack(Stack):
                 "ENABLE_THINKING": ctx("enable_thinking"),
                 "METRIC_NAMESPACE": METRIC_NAMESPACE,
                 "EXPOSE_DEBUG": "true",
+                "MAX_CONCURRENT_SLOTS": str(total_slots),
+                "MAX_QUEUE_DEPTH": str(total_slots),
+                "RATE_LIMIT_TPM": ctx("rate_limit_tpm"),
+                "RATE_LIMIT_BURST": ctx("rate_limit_burst"),
+                "MAX_TOKENS_CAP": ctx("max_tokens_cap"),
+                "CONVERSATIONS_TABLE": conversations_table.table_name,
+                "TELEMETRY_QUEUE_URL": telemetry_queue.queue_url,
             },
             port_mappings=[ecs.PortMapping(container_port=8000)],
             logging=ecs.LogDrivers.aws_logs(stream_prefix="gateway", log_group=log_group("Gateway")),
@@ -250,6 +379,14 @@ class LlmServingStack(Stack):
             enable_execute_command=True,
             health_check_grace_period=Duration.seconds(60),
         )
+        gw_scaling = gw_service.auto_scale_task_count(min_capacity=1, max_capacity=4)
+        gw_scaling.scale_on_cpu_utilization(
+            "GatewayCpuScaling",
+            target_utilization_percent=60,
+            scale_in_cooldown=Duration.seconds(60),
+            scale_out_cooldown=Duration.seconds(30),
+        )
+
         internal_alb.connections.allow_from(
             gw_sg, ec2.Port.tcp(8080), "Gateway to internal ALB"
         )
@@ -271,6 +408,49 @@ class LlmServingStack(Stack):
             targets=[gw_service.load_balancer_target(container_name="Gateway", container_port=8000)],
             health_check=elbv2.HealthCheck(path="/health", interval=Duration.seconds(15)),
             deregistration_delay=Duration.seconds(30),
+        )
+
+        # ------------------------------------------------------------------
+        # Edge UI (Week 7: S3 + CloudFront routing API calls to Public ALB)
+        # ------------------------------------------------------------------
+        ui_bucket = s3.Bucket(
+            self,
+            "UiBucket",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+        )
+        s3deploy.BucketDeployment(
+            self,
+            "DeployUi",
+            sources=[s3deploy.Source.asset(os.path.join(SERVICES_ROOT, SERVICE_DIRS["Ui"]))],
+            destination_bucket=ui_bucket,
+        )
+
+        alb_origin = origins.HttpOrigin(
+            public_alb.load_balancer_dns_name,
+            protocol_policy=cloudfront.OriginProtocolPolicy.HTTP_ONLY,
+        )
+        api_behavior = cloudfront.BehaviorOptions(
+            origin=alb_origin,
+            allowed_methods=cloudfront.AllowedMethods.ALLOW_ALL,
+            cache_policy=cloudfront.CachePolicy.CACHING_DISABLED,
+            origin_request_policy=cloudfront.OriginRequestPolicy.ALL_VIEWER,
+            viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.ALLOW_ALL,
+        )
+        distribution = cloudfront.Distribution(
+            self,
+            "UiDistribution",
+            default_root_object="index.html",
+            default_behavior=cloudfront.BehaviorOptions(
+                origin=origins.S3BucketOrigin.with_origin_access_control(ui_bucket),
+                viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+            ),
+            additional_behaviors={
+                "/v1/*": api_behavior,
+                "/metrics": api_behavior,
+                "/health": api_behavior,
+                "/debug/*": api_behavior,
+            },
         )
 
         # ------------------------------------------------------------------
@@ -323,9 +503,11 @@ class LlmServingStack(Stack):
                 width=12,
             ),
             cw.GraphWidget(
-                title="Rejections and errors",
+                title="Rejections, cache hits, and errors",
                 left=[
                     llm_metric("SafetyBlocks", "Sum", "safety blocks"),
+                    llm_metric("RateLimitBlocks", "Sum", "rate limit 429s"),
+                    llm_metric("CacheHits", "Sum", "cache hits"),
                     llm_metric("UpstreamErrors", "Sum", "upstream errors"),
                     alb_metric(public_alb, "HTTPCode_ELB_504_Count", "Sum", "public ALB 504"),
                     alb_metric(public_alb, "HTTPCode_ELB_502_Count", "Sum", "public ALB 502"),
@@ -347,6 +529,7 @@ class LlmServingStack(Stack):
         # ------------------------------------------------------------------
         # Outputs
         # ------------------------------------------------------------------
+        CfnOutput(self, "UiUrl", value=f"https://{distribution.distribution_domain_name}")
         CfnOutput(self, "PublicAlbDns", value=public_alb.load_balancer_dns_name)
         CfnOutput(self, "ClusterName", value=cluster.cluster_name)
         CfnOutput(self, "GatewayServiceName", value=gw_service.service_name)
