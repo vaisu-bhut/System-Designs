@@ -1,0 +1,1839 @@
+{
+  "aggregate": {
+    "period": 1797115250000,
+    "counters": {
+      "vusers.created_by_name.chat": 12,
+      "vusers.created": 12,
+      "http.requests": 12,
+      "http.codes.200": 12,
+      "http.responses": 12,
+      "http.downloaded_bytes": 12678,
+      "plugins.metrics-by-endpoint./v1/chat.codes.200": 12,
+      "vusers.failed": 0,
+      "vusers.completed": 12
+    },
+    "rates": {
+      "http.request_rate": 1
+    },
+    "firstCounterAt": 1797115034092,
+    "firstHistogramAt": 1797115043207,
+    "lastCounterAt": 1797115254098,
+    "lastHistogramAt": 1797115254098,
+    "firstMetricAt": 1797115034092,
+    "lastMetricAt": 1797115254098,
+    "summaries": {
+      "http.response_time": {
+        "min": 4,
+        "max": 12513,
+        "count": 12,
+        "mean": 9004.8,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      },
+      "http.response_time.2xx": {
+        "min": 4,
+        "max": 12513,
+        "count": 12,
+        "mean": 9004.8,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      },
+      "plugins.metrics-by-endpoint.response_time./v1/chat": {
+        "min": 4,
+        "max": 12513,
+        "count": 12,
+        "mean": 9004.8,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      },
+      "vusers.session_length": {
+        "min": 6.7,
+        "max": 12516.1,
+        "count": 12,
+        "mean": 9009.9,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      }
+    },
+    "histograms": {
+      "http.response_time": {
+        "min": 4,
+        "max": 12513,
+        "count": 12,
+        "mean": 9004.8,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      },
+      "http.response_time.2xx": {
+        "min": 4,
+        "max": 12513,
+        "count": 12,
+        "mean": 9004.8,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      },
+      "plugins.metrics-by-endpoint.response_time./v1/chat": {
+        "min": 4,
+        "max": 12513,
+        "count": 12,
+        "mean": 9004.8,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      },
+      "vusers.session_length": {
+        "min": 6.7,
+        "max": 12516.1,
+        "count": 12,
+        "mean": 9009.9,
+        "p50": 10407.3,
+        "median": 10407.3,
+        "p75": 11274.1,
+        "p90": 11274.1,
+        "p95": 11501.8,
+        "p99": 11501.8,
+        "p999": 11501.8
+      }
+    }
+  },
+  "intermediate": [
+    {
+      "period": "1797115030000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115034092,
+      "lastCounterAt": 1797115034108,
+      "firstMetricAt": 1797115034092,
+      "lastMetricAt": 1797115034108,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115040000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1085,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115043207,
+      "firstHistogramAt": 1797115043207,
+      "lastCounterAt": 1797115043210,
+      "lastHistogramAt": 1797115043210,
+      "firstMetricAt": 1797115043207,
+      "lastMetricAt": 1797115043210,
+      "summaries": {
+        "http.response_time": {
+          "min": 9093,
+          "max": 9093,
+          "count": 1,
+          "mean": 9093,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        },
+        "http.response_time.2xx": {
+          "min": 9093,
+          "max": 9093,
+          "count": 1,
+          "mean": 9093,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 9093,
+          "max": 9093,
+          "count": 1,
+          "mean": 9093,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        },
+        "vusers.session_length": {
+          "min": 9118.5,
+          "max": 9118.5,
+          "count": 1,
+          "mean": 9118.5,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 9093,
+          "max": 9093,
+          "count": 1,
+          "mean": 9093,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        },
+        "http.response_time.2xx": {
+          "min": 9093,
+          "max": 9093,
+          "count": 1,
+          "mean": 9093,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 9093,
+          "max": 9093,
+          "count": 1,
+          "mean": 9093,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        },
+        "vusers.session_length": {
+          "min": 9118.5,
+          "max": 9118.5,
+          "count": 1,
+          "mean": 9118.5,
+          "p50": 9047.6,
+          "median": 9047.6,
+          "p75": 9047.6,
+          "p90": 9047.6,
+          "p95": 9047.6,
+          "p99": 9047.6,
+          "p999": 9047.6
+        }
+      }
+    },
+    {
+      "period": "1797115050000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115054091,
+      "lastCounterAt": 1797115054093,
+      "firstMetricAt": 1797115054091,
+      "lastMetricAt": 1797115054093,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115060000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1120,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115065637,
+      "firstHistogramAt": 1797115065637,
+      "lastCounterAt": 1797115065637,
+      "lastHistogramAt": 1797115065637,
+      "firstMetricAt": 1797115065637,
+      "lastMetricAt": 1797115065637,
+      "summaries": {
+        "http.response_time": {
+          "min": 11542,
+          "max": 11542,
+          "count": 1,
+          "mean": 11542,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        },
+        "http.response_time.2xx": {
+          "min": 11542,
+          "max": 11542,
+          "count": 1,
+          "mean": 11542,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11542,
+          "max": 11542,
+          "count": 1,
+          "mean": 11542,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        },
+        "vusers.session_length": {
+          "min": 11546.5,
+          "max": 11546.5,
+          "count": 1,
+          "mean": 11546.5,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 11542,
+          "max": 11542,
+          "count": 1,
+          "mean": 11542,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        },
+        "http.response_time.2xx": {
+          "min": 11542,
+          "max": 11542,
+          "count": 1,
+          "mean": 11542,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11542,
+          "max": 11542,
+          "count": 1,
+          "mean": 11542,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        },
+        "vusers.session_length": {
+          "min": 11546.5,
+          "max": 11546.5,
+          "count": 1,
+          "mean": 11546.5,
+          "p50": 11501.8,
+          "median": 11501.8,
+          "p75": 11501.8,
+          "p90": 11501.8,
+          "p95": 11501.8,
+          "p99": 11501.8,
+          "p999": 11501.8
+        }
+      }
+    },
+    {
+      "period": "1797115070000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115074090,
+      "lastCounterAt": 1797115074092,
+      "firstMetricAt": 1797115074090,
+      "lastMetricAt": 1797115074092,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115080000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1036,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115085450,
+      "firstHistogramAt": 1797115085450,
+      "lastCounterAt": 1797115085451,
+      "lastHistogramAt": 1797115085451,
+      "firstMetricAt": 1797115085450,
+      "lastMetricAt": 1797115085451,
+      "summaries": {
+        "http.response_time": {
+          "min": 11356,
+          "max": 11356,
+          "count": 1,
+          "mean": 11356,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "http.response_time.2xx": {
+          "min": 11356,
+          "max": 11356,
+          "count": 1,
+          "mean": 11356,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11356,
+          "max": 11356,
+          "count": 1,
+          "mean": 11356,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "vusers.session_length": {
+          "min": 11360,
+          "max": 11360,
+          "count": 1,
+          "mean": 11360,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 11356,
+          "max": 11356,
+          "count": 1,
+          "mean": 11356,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "http.response_time.2xx": {
+          "min": 11356,
+          "max": 11356,
+          "count": 1,
+          "mean": 11356,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11356,
+          "max": 11356,
+          "count": 1,
+          "mean": 11356,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "vusers.session_length": {
+          "min": 11360,
+          "max": 11360,
+          "count": 1,
+          "mean": 11360,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        }
+      }
+    },
+    {
+      "period": "1797115090000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115094091,
+      "lastCounterAt": 1797115094092,
+      "firstMetricAt": 1797115094091,
+      "lastMetricAt": 1797115094092,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115100000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1043,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115106606,
+      "firstHistogramAt": 1797115106606,
+      "lastCounterAt": 1797115106607,
+      "lastHistogramAt": 1797115106607,
+      "firstMetricAt": 1797115106606,
+      "lastMetricAt": 1797115106607,
+      "summaries": {
+        "http.response_time": {
+          "min": 12513,
+          "max": 12513,
+          "count": 1,
+          "mean": 12513,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        },
+        "http.response_time.2xx": {
+          "min": 12513,
+          "max": 12513,
+          "count": 1,
+          "mean": 12513,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 12513,
+          "max": 12513,
+          "count": 1,
+          "mean": 12513,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        },
+        "vusers.session_length": {
+          "min": 12516.1,
+          "max": 12516.1,
+          "count": 1,
+          "mean": 12516.1,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 12513,
+          "max": 12513,
+          "count": 1,
+          "mean": 12513,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        },
+        "http.response_time.2xx": {
+          "min": 12513,
+          "max": 12513,
+          "count": 1,
+          "mean": 12513,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 12513,
+          "max": 12513,
+          "count": 1,
+          "mean": 12513,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        },
+        "vusers.session_length": {
+          "min": 12516.1,
+          "max": 12516.1,
+          "count": 1,
+          "mean": 12516.1,
+          "p50": 12459.8,
+          "median": 12459.8,
+          "p75": 12459.8,
+          "p90": 12459.8,
+          "p95": 12459.8,
+          "p99": 12459.8,
+          "p999": 12459.8
+        }
+      }
+    },
+    {
+      "period": "1797115110000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115114091,
+      "lastCounterAt": 1797115114092,
+      "firstMetricAt": 1797115114091,
+      "lastMetricAt": 1797115114092,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115120000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1053,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115125284,
+      "firstHistogramAt": 1797115125284,
+      "lastCounterAt": 1797115125284,
+      "lastHistogramAt": 1797115125284,
+      "firstMetricAt": 1797115125284,
+      "lastMetricAt": 1797115125284,
+      "summaries": {
+        "http.response_time": {
+          "min": 11191,
+          "max": 11191,
+          "count": 1,
+          "mean": 11191,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "http.response_time.2xx": {
+          "min": 11191,
+          "max": 11191,
+          "count": 1,
+          "mean": 11191,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11191,
+          "max": 11191,
+          "count": 1,
+          "mean": 11191,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "vusers.session_length": {
+          "min": 11193.9,
+          "max": 11193.9,
+          "count": 1,
+          "mean": 11193.9,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 11191,
+          "max": 11191,
+          "count": 1,
+          "mean": 11191,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "http.response_time.2xx": {
+          "min": 11191,
+          "max": 11191,
+          "count": 1,
+          "mean": 11191,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11191,
+          "max": 11191,
+          "count": 1,
+          "mean": 11191,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "vusers.session_length": {
+          "min": 11193.9,
+          "max": 11193.9,
+          "count": 1,
+          "mean": 11193.9,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        }
+      }
+    },
+    {
+      "period": "1797115130000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115134091,
+      "lastCounterAt": 1797115134092,
+      "firstMetricAt": 1797115134091,
+      "lastMetricAt": 1797115134092,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115140000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1053,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115145266,
+      "firstHistogramAt": 1797115145266,
+      "lastCounterAt": 1797115145266,
+      "lastHistogramAt": 1797115145266,
+      "firstMetricAt": 1797115145266,
+      "lastMetricAt": 1797115145266,
+      "summaries": {
+        "http.response_time": {
+          "min": 11173,
+          "max": 11173,
+          "count": 1,
+          "mean": 11173,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "http.response_time.2xx": {
+          "min": 11173,
+          "max": 11173,
+          "count": 1,
+          "mean": 11173,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11173,
+          "max": 11173,
+          "count": 1,
+          "mean": 11173,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "vusers.session_length": {
+          "min": 11175.8,
+          "max": 11175.8,
+          "count": 1,
+          "mean": 11175.8,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 11173,
+          "max": 11173,
+          "count": 1,
+          "mean": 11173,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "http.response_time.2xx": {
+          "min": 11173,
+          "max": 11173,
+          "count": 1,
+          "mean": 11173,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 11173,
+          "max": 11173,
+          "count": 1,
+          "mean": 11173,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        },
+        "vusers.session_length": {
+          "min": 11175.8,
+          "max": 11175.8,
+          "count": 1,
+          "mean": 11175.8,
+          "p50": 11274.1,
+          "median": 11274.1,
+          "p75": 11274.1,
+          "p90": 11274.1,
+          "p95": 11274.1,
+          "p99": 11274.1,
+          "p999": 11274.1
+        }
+      }
+    },
+    {
+      "period": "1797115150000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115154091,
+      "lastCounterAt": 1797115154092,
+      "firstMetricAt": 1797115154091,
+      "lastMetricAt": 1797115154092,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115160000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 989,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115164441,
+      "firstHistogramAt": 1797115164441,
+      "lastCounterAt": 1797115164441,
+      "lastHistogramAt": 1797115164441,
+      "firstMetricAt": 1797115164441,
+      "lastMetricAt": 1797115164441,
+      "summaries": {
+        "http.response_time": {
+          "min": 10348,
+          "max": 10348,
+          "count": 1,
+          "mean": 10348,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "http.response_time.2xx": {
+          "min": 10348,
+          "max": 10348,
+          "count": 1,
+          "mean": 10348,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10348,
+          "max": 10348,
+          "count": 1,
+          "mean": 10348,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "vusers.session_length": {
+          "min": 10350.9,
+          "max": 10350.9,
+          "count": 1,
+          "mean": 10350.9,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 10348,
+          "max": 10348,
+          "count": 1,
+          "mean": 10348,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "http.response_time.2xx": {
+          "min": 10348,
+          "max": 10348,
+          "count": 1,
+          "mean": 10348,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10348,
+          "max": 10348,
+          "count": 1,
+          "mean": 10348,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "vusers.session_length": {
+          "min": 10350.9,
+          "max": 10350.9,
+          "count": 1,
+          "mean": 10350.9,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        }
+      }
+    },
+    {
+      "period": "1797115170000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115174091,
+      "lastCounterAt": 1797115174092,
+      "firstMetricAt": 1797115174091,
+      "lastMetricAt": 1797115174092,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115180000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1097,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115184355,
+      "firstHistogramAt": 1797115184355,
+      "lastCounterAt": 1797115184355,
+      "lastHistogramAt": 1797115184355,
+      "firstMetricAt": 1797115184355,
+      "lastMetricAt": 1797115184355,
+      "summaries": {
+        "http.response_time": {
+          "min": 10262,
+          "max": 10262,
+          "count": 1,
+          "mean": 10262,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "http.response_time.2xx": {
+          "min": 10262,
+          "max": 10262,
+          "count": 1,
+          "mean": 10262,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10262,
+          "max": 10262,
+          "count": 1,
+          "mean": 10262,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "vusers.session_length": {
+          "min": 10264.8,
+          "max": 10264.8,
+          "count": 1,
+          "mean": 10264.8,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 10262,
+          "max": 10262,
+          "count": 1,
+          "mean": 10262,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "http.response_time.2xx": {
+          "min": 10262,
+          "max": 10262,
+          "count": 1,
+          "mean": 10262,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10262,
+          "max": 10262,
+          "count": 1,
+          "mean": 10262,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "vusers.session_length": {
+          "min": 10264.8,
+          "max": 10264.8,
+          "count": 1,
+          "mean": 10264.8,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        }
+      }
+    },
+    {
+      "period": "1797115190000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115194091,
+      "lastCounterAt": 1797115194092,
+      "firstMetricAt": 1797115194091,
+      "lastMetricAt": 1797115194092,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115200000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 984,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115204351,
+      "firstHistogramAt": 1797115204351,
+      "lastCounterAt": 1797115204351,
+      "lastHistogramAt": 1797115204351,
+      "firstMetricAt": 1797115204351,
+      "lastMetricAt": 1797115204351,
+      "summaries": {
+        "http.response_time": {
+          "min": 10258,
+          "max": 10258,
+          "count": 1,
+          "mean": 10258,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "http.response_time.2xx": {
+          "min": 10258,
+          "max": 10258,
+          "count": 1,
+          "mean": 10258,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10258,
+          "max": 10258,
+          "count": 1,
+          "mean": 10258,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "vusers.session_length": {
+          "min": 10260.7,
+          "max": 10260.7,
+          "count": 1,
+          "mean": 10260.7,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 10258,
+          "max": 10258,
+          "count": 1,
+          "mean": 10258,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "http.response_time.2xx": {
+          "min": 10258,
+          "max": 10258,
+          "count": 1,
+          "mean": 10258,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10258,
+          "max": 10258,
+          "count": 1,
+          "mean": 10258,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        },
+        "vusers.session_length": {
+          "min": 10260.7,
+          "max": 10260.7,
+          "count": 1,
+          "mean": 10260.7,
+          "p50": 10201.2,
+          "median": 10201.2,
+          "p75": 10201.2,
+          "p90": 10201.2,
+          "p95": 10201.2,
+          "p99": 10201.2,
+          "p999": 10201.2
+        }
+      }
+    },
+    {
+      "period": "1797115210000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115214091,
+      "lastCounterAt": 1797115214093,
+      "firstMetricAt": 1797115214091,
+      "lastMetricAt": 1797115214093,
+      "summaries": {},
+      "histograms": {}
+    },
+    {
+      "period": "1797115220000",
+      "counters": {
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1022,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {},
+      "firstCounterAt": 1797115224408,
+      "firstHistogramAt": 1797115224408,
+      "lastCounterAt": 1797115224408,
+      "lastHistogramAt": 1797115224408,
+      "firstMetricAt": 1797115224408,
+      "lastMetricAt": 1797115224408,
+      "summaries": {
+        "http.response_time": {
+          "min": 10313,
+          "max": 10313,
+          "count": 1,
+          "mean": 10313,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "http.response_time.2xx": {
+          "min": 10313,
+          "max": 10313,
+          "count": 1,
+          "mean": 10313,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10313,
+          "max": 10313,
+          "count": 1,
+          "mean": 10313,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "vusers.session_length": {
+          "min": 10317.5,
+          "max": 10317.5,
+          "count": 1,
+          "mean": 10317.5,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 10313,
+          "max": 10313,
+          "count": 1,
+          "mean": 10313,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "http.response_time.2xx": {
+          "min": 10313,
+          "max": 10313,
+          "count": 1,
+          "mean": 10313,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 10313,
+          "max": 10313,
+          "count": 1,
+          "mean": 10313,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        },
+        "vusers.session_length": {
+          "min": 10317.5,
+          "max": 10317.5,
+          "count": 1,
+          "mean": 10317.5,
+          "p50": 10407.3,
+          "median": 10407.3,
+          "p75": 10407.3,
+          "p90": 10407.3,
+          "p95": 10407.3,
+          "p99": 10407.3,
+          "p999": 10407.3
+        }
+      }
+    },
+    {
+      "period": "1797115230000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1,
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1081,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115234091,
+      "firstHistogramAt": 1797115234097,
+      "lastCounterAt": 1797115234097,
+      "lastHistogramAt": 1797115234097,
+      "firstMetricAt": 1797115234091,
+      "lastMetricAt": 1797115234097,
+      "summaries": {
+        "http.response_time": {
+          "min": 5,
+          "max": 5,
+          "count": 1,
+          "mean": 5,
+          "p50": 5,
+          "median": 5,
+          "p75": 5,
+          "p90": 5,
+          "p95": 5,
+          "p99": 5,
+          "p999": 5
+        },
+        "http.response_time.2xx": {
+          "min": 5,
+          "max": 5,
+          "count": 1,
+          "mean": 5,
+          "p50": 5,
+          "median": 5,
+          "p75": 5,
+          "p90": 5,
+          "p95": 5,
+          "p99": 5,
+          "p999": 5
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 5,
+          "max": 5,
+          "count": 1,
+          "mean": 5,
+          "p50": 5,
+          "median": 5,
+          "p75": 5,
+          "p90": 5,
+          "p95": 5,
+          "p99": 5,
+          "p999": 5
+        },
+        "vusers.session_length": {
+          "min": 6.7,
+          "max": 6.7,
+          "count": 1,
+          "mean": 6.7,
+          "p50": 6.8,
+          "median": 6.8,
+          "p75": 6.8,
+          "p90": 6.8,
+          "p95": 6.8,
+          "p99": 6.8,
+          "p999": 6.8
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 5,
+          "max": 5,
+          "count": 1,
+          "mean": 5,
+          "p50": 5,
+          "median": 5,
+          "p75": 5,
+          "p90": 5,
+          "p95": 5,
+          "p99": 5,
+          "p999": 5
+        },
+        "http.response_time.2xx": {
+          "min": 5,
+          "max": 5,
+          "count": 1,
+          "mean": 5,
+          "p50": 5,
+          "median": 5,
+          "p75": 5,
+          "p90": 5,
+          "p95": 5,
+          "p99": 5,
+          "p999": 5
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 5,
+          "max": 5,
+          "count": 1,
+          "mean": 5,
+          "p50": 5,
+          "median": 5,
+          "p75": 5,
+          "p90": 5,
+          "p95": 5,
+          "p99": 5,
+          "p999": 5
+        },
+        "vusers.session_length": {
+          "min": 6.7,
+          "max": 6.7,
+          "count": 1,
+          "mean": 6.7,
+          "p50": 6.8,
+          "median": 6.8,
+          "p75": 6.8,
+          "p90": 6.8,
+          "p95": 6.8,
+          "p99": 6.8,
+          "p999": 6.8
+        }
+      }
+    },
+    {
+      "period": "1797115250000",
+      "counters": {
+        "vusers.created_by_name.chat": 1,
+        "vusers.created": 1,
+        "http.requests": 1,
+        "http.codes.200": 1,
+        "http.responses": 1,
+        "http.downloaded_bytes": 1115,
+        "plugins.metrics-by-endpoint./v1/chat.codes.200": 1,
+        "vusers.failed": 0,
+        "vusers.completed": 1
+      },
+      "rates": {
+        "http.request_rate": 1
+      },
+      "http.request_rate": null,
+      "firstCounterAt": 1797115254091,
+      "firstHistogramAt": 1797115254097,
+      "lastCounterAt": 1797115254098,
+      "lastHistogramAt": 1797115254098,
+      "firstMetricAt": 1797115254091,
+      "lastMetricAt": 1797115254098,
+      "summaries": {
+        "http.response_time": {
+          "min": 4,
+          "max": 4,
+          "count": 1,
+          "mean": 4,
+          "p50": 4,
+          "median": 4,
+          "p75": 4,
+          "p90": 4,
+          "p95": 4,
+          "p99": 4,
+          "p999": 4
+        },
+        "http.response_time.2xx": {
+          "min": 4,
+          "max": 4,
+          "count": 1,
+          "mean": 4,
+          "p50": 4,
+          "median": 4,
+          "p75": 4,
+          "p90": 4,
+          "p95": 4,
+          "p99": 4,
+          "p999": 4
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 4,
+          "max": 4,
+          "count": 1,
+          "mean": 4,
+          "p50": 4,
+          "median": 4,
+          "p75": 4,
+          "p90": 4,
+          "p95": 4,
+          "p99": 4,
+          "p999": 4
+        },
+        "vusers.session_length": {
+          "min": 7.1,
+          "max": 7.1,
+          "count": 1,
+          "mean": 7.1,
+          "p50": 7,
+          "median": 7,
+          "p75": 7,
+          "p90": 7,
+          "p95": 7,
+          "p99": 7,
+          "p999": 7
+        }
+      },
+      "histograms": {
+        "http.response_time": {
+          "min": 4,
+          "max": 4,
+          "count": 1,
+          "mean": 4,
+          "p50": 4,
+          "median": 4,
+          "p75": 4,
+          "p90": 4,
+          "p95": 4,
+          "p99": 4,
+          "p999": 4
+        },
+        "http.response_time.2xx": {
+          "min": 4,
+          "max": 4,
+          "count": 1,
+          "mean": 4,
+          "p50": 4,
+          "median": 4,
+          "p75": 4,
+          "p90": 4,
+          "p95": 4,
+          "p99": 4,
+          "p999": 4
+        },
+        "plugins.metrics-by-endpoint.response_time./v1/chat": {
+          "min": 4,
+          "max": 4,
+          "count": 1,
+          "mean": 4,
+          "p50": 4,
+          "median": 4,
+          "p75": 4,
+          "p90": 4,
+          "p95": 4,
+          "p99": 4,
+          "p999": 4
+        },
+        "vusers.session_length": {
+          "min": 7.1,
+          "max": 7.1,
+          "count": 1,
+          "mean": 7.1,
+          "p50": 7,
+          "median": 7,
+          "p75": 7,
+          "p90": 7,
+          "p95": 7,
+          "p99": 7,
+          "p999": 7
+        }
+      }
+    }
+  ]
+}

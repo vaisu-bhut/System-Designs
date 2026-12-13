@@ -1,230 +1,122 @@
-"""O(1) Token-Bucket Rate Limiter and Slot-Aware Admission Controller."""
-import asyncio
+"""Per-user token bucket counted in TOKENS, not requests (Week 10, applied to LLMs).
+
+One request can cost 50 tokens or 5,000, so the bucket is charged
+input estimate + max_tokens up front (reserve), and the unused part is
+refunded when the answer is done (settle). A request that fails or is
+rejected after reserving gets everything back: users are not charged for
+answers they did not receive.
+
+Storage: Redis (atomic Lua) when REDIS_URL is set, so every gateway task
+shares one bucket per user; otherwise an in-memory LRU per task. Redis errors
+fall back to the local bucket (fail open per task, a stated design choice).
+"""
+import math
 import time
 from collections import OrderedDict
 from typing import Optional, Tuple
 
-from fastapi.responses import JSONResponse
-
-# Atomic Redis Lua script: lazy-refill token bucket in O(1).
-# KEYS[1] = bucket key
-# ARGV = [capacity, refill_per_sec, now, cost, ttl_s]
-_LUA_TOKEN_BUCKET = """
-local key = KEYS[1]
+_LUA_TAKE = """
 local cap = tonumber(ARGV[1])
 local rate = tonumber(ARGV[2])
 local now = tonumber(ARGV[3])
 local cost = tonumber(ARGV[4])
 local ttl = tonumber(ARGV[5])
-
-local data = redis.call('HMGET', key, 'tokens', 'ts')
+local data = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(data[1])
-local last_ts = tonumber(data[2])
-
-if tokens == nil then
-    tokens = cap
-    last_ts = now
-else
-    local elapsed = math.max(0, now - last_ts)
-    tokens = math.min(cap, tokens + elapsed * rate)
-    last_ts = now
-end
-
-if tokens >= cost then
-    tokens = tokens - cost
-    redis.call('HSET', key, 'tokens', tokens, 'ts', last_ts)
-    redis.call('EXPIRE', key, ttl)
-    return {1, math.floor(tokens)}
-else
-    local needed = cost - tokens
-    local retry_after = math.ceil(needed / math.max(rate, 0.001))
-    redis.call('HSET', key, 'tokens', tokens, 'ts', last_ts)
-    redis.call('EXPIRE', key, ttl)
-    return {0, retry_after}
-end
+local ts = tonumber(data[2])
+if tokens == nil then tokens = cap; ts = now end
+tokens = math.min(cap, tokens + math.max(0, now - ts) * rate)
+local ok = 0
+if tokens >= cost then tokens = tokens - cost; ok = 1 end
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', now)
+redis.call('EXPIRE', KEYS[1], ttl)
+if ok == 1 then return {1, 0} end
+return {0, math.ceil((cost - tokens) / math.max(rate, 0.001))}
 """
 
 _LUA_REFUND = """
-local key = KEYS[1]
 local cap = tonumber(ARGV[1])
 local refund = tonumber(ARGV[2])
-local ttl = tonumber(ARGV[3])
-
-local cur = tonumber(redis.call('HGET', key, 'tokens'))
+local cur = tonumber(redis.call('HGET', KEYS[1], 'tokens'))
 if cur ~= nil then
-    local updated = math.min(cap, cur + refund)
-    redis.call('HSET', key, 'tokens', updated)
-    redis.call('EXPIRE', key, ttl)
+  redis.call('HSET', KEYS[1], 'tokens', math.min(cap, cur + refund))
 end
 return 1
 """
 
 
+def estimate_tokens(text_chars: int) -> int:
+    """~4 characters per token. Cheap and good enough for budgeting; numbers
+    and code tokenize worse (Qwen splits digits), so treat it as a floor."""
+    return max(1, int(math.ceil(text_chars / 4.0)))
+
+
+class Reservation:
+    __slots__ = ("user", "amount", "settled")
+
+    def __init__(self, user: str, amount: int):
+        self.user = user
+        self.amount = amount
+        self.settled = False
+
+
 class TokenBucketRateLimiter:
-    """Per-user O(1) lazy-refill token bucket with reserve-then-settle semantics.
-
-    Uses Redis Lua scripts when a Redis client is provided; otherwise falls back
-    to an O(1) bounded in-memory OrderedDict protected by an asyncio.Lock.
-    """
-
-    def __init__(
-        self,
-        tokens_per_minute: int = 12000,
-        burst_capacity: int = 4000,
-        max_tokens_per_request: int = 1024,
-        redis_client=None,
-        max_local_users: int = 10000,
-    ):
+    def __init__(self, tokens_per_minute: int, burst: int, max_tokens_per_request: int,
+                 redis_client=None, max_local_users: int = 20000):
         self.tokens_per_minute = max(1, tokens_per_minute)
-        self.refill_per_sec = self.tokens_per_minute / 60.0
-        self.burst_capacity = max(max_tokens_per_request, burst_capacity)
-        self.max_tokens_per_request = max_tokens_per_request
+        self.refill_per_s = self.tokens_per_minute / 60.0
+        # The bucket must hold at least one maximal request, or it could never pass.
+        self.capacity = max(burst, max_tokens_per_request + 512)
         self.redis = redis_client
         self.max_local_users = max_local_users
-        self._buckets: OrderedDict[str, Tuple[float, float]] = OrderedDict()
-        self._lock = asyncio.Lock()
+        self._buckets: "OrderedDict[str, Tuple[float, float]]" = OrderedDict()
         self.total_rejected = 0
+        self.redis_errors = 0
 
-    def _estimate_input_tokens(self, messages: list) -> int:
-        # Fast O(m) heuristic (~4 chars per token) to avoid heavy tokenizer overhead.
-        chars = sum(len(str(m.get("content", ""))) for m in messages)
-        return max(1, chars // 4)
-
-    async def check_and_reserve(
-        self, user_id: str, messages: list, requested_max_tokens: int
-    ) -> Tuple[Optional[JSONResponse], int]:
-        """Reserve worst-case tokens upfront. Returns (rejection_response, reserved_tokens)."""
-        if requested_max_tokens > self.max_tokens_per_request:
-            self.total_rejected += 1
-            return (
-                JSONResponse(
-                    {
-                        "error": "max_tokens_exceeded",
-                        "detail": f"max_tokens ({requested_max_tokens}) exceeds limit ({self.max_tokens_per_request})",
-                    },
-                    status_code=400,
-                ),
-                0,
-            )
-
-        cost = self._estimate_input_tokens(messages) + requested_max_tokens
-        cost = min(cost, self.burst_capacity)
-        now = time.time()
-
+    async def reserve(self, user: str, input_tokens: int, max_tokens: int) -> Tuple[Optional[Reservation], int]:
+        """(reservation, 0) if allowed, else (None, retry_after_seconds)."""
+        cost = int(min(self.capacity, input_tokens + max_tokens))
         if self.redis is not None:
             try:
-                res = await self.redis.eval(
-                    _LUA_TOKEN_BUCKET,
-                    1,
-                    f"rl:{user_id}",
-                    self.burst_capacity,
-                    self.refill_per_sec,
-                    now,
-                    cost,
-                    120,
-                )
-                allowed, val = int(res[0]), int(res[1])
-                if allowed:
-                    return None, cost
+                ok, retry = await self.redis.eval(_LUA_TAKE, 1, "rl:" + user, self.capacity,
+                                                  self.refill_per_s, time.time(), cost, 180)
+                if int(ok) == 1:
+                    return Reservation(user, cost), 0
                 self.total_rejected += 1
-                return self._too_many_requests(val), 0
-            except Exception:
-                # Degrade gracefully to local bucket if Redis hiccups.
-                pass
+                return None, max(1, int(retry))
+            except Exception:  # noqa: BLE001 - any Redis problem: use the local bucket
+                self.redis_errors += 1
 
-        async with self._lock:
-            tokens, last_ts = self._buckets.get(user_id, (float(self.burst_capacity), now))
-            elapsed = max(0.0, now - last_ts)
-            tokens = min(float(self.burst_capacity), tokens + elapsed * self.refill_per_sec)
+        t = time.monotonic()
+        tokens, ts = self._buckets.get(user, (float(self.capacity), t))
+        tokens = min(float(self.capacity), tokens + max(0.0, t - ts) * self.refill_per_s)
+        if tokens >= cost:
+            self._put(user, tokens - cost, t)
+            return Reservation(user, cost), 0
+        self._put(user, tokens, t)
+        self.total_rejected += 1
+        return None, max(1, int(math.ceil((cost - tokens) / self.refill_per_s)))
 
-            if tokens >= cost:
-                tokens -= cost
-                self._buckets[user_id] = (tokens, now)
-                self._buckets.move_to_end(user_id)
-                if len(self._buckets) > self.max_local_users:
-                    self._buckets.popitem(last=False)
-                return None, cost
-
-            needed = cost - tokens
-            retry_after = max(1, int(needed / max(self.refill_per_sec, 0.001)) + 1)
-            self._buckets[user_id] = (tokens, now)
-            self._buckets.move_to_end(user_id)
-            self.total_rejected += 1
-            return self._too_many_requests(retry_after), 0
-
-    async def settle(self, user_id: str, reserved: int, actual_output_tokens: int, messages: list):
-        """Refund unused reserved tokens once generation completes."""
-        if reserved <= 0:
+    async def settle(self, res: Optional[Reservation], used_tokens: int) -> None:
+        """Refund what was reserved but not used. used_tokens=0 refunds all."""
+        if res is None or res.settled:
             return
-        actual = self._estimate_input_tokens(messages) + actual_output_tokens
-        refund = max(0, reserved - actual)
-        if refund == 0:
+        res.settled = True
+        refund = res.amount - min(max(0, used_tokens), res.amount)
+        if refund <= 0:
             return
-
         if self.redis is not None:
             try:
-                await self.redis.eval(
-                    _LUA_REFUND, 1, f"rl:{user_id}", self.burst_capacity, refund, 120
-                )
+                await self.redis.eval(_LUA_REFUND, 1, "rl:" + res.user, self.capacity, refund)
                 return
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001
+                self.redis_errors += 1
+        if res.user in self._buckets:
+            tokens, ts = self._buckets[res.user]
+            self._buckets[res.user] = (min(float(self.capacity), tokens + refund), ts)
 
-        async with self._lock:
-            if user_id in self._buckets:
-                tokens, last_ts = self._buckets[user_id]
-                self._buckets[user_id] = (min(float(self.burst_capacity), tokens + refund), last_ts)
-
-    @staticmethod
-    def _too_many_requests(retry_after: int) -> JSONResponse:
-        return JSONResponse(
-            {"error": "rate_limited", "retry_after_seconds": retry_after},
-            status_code=429,
-            headers={"Retry-After": str(retry_after)},
-        )
-
-
-class AdmissionController:
-    """O(1) slot-aware backpressure using Semaphore + bounded queue.
-
-    Prevents unbounded queueing and ALB 504 timeouts by failing fast with 429
-    when inference slots + bounded queue are saturated.
-    """
-
-    def __init__(self, max_concurrent: int = 8, max_queue: int = 8, queue_timeout_s: float = 5.0):
-        self.max_concurrent = max(1, max_concurrent)
-        self.max_queue = max(0, max_queue)
-        self.queue_timeout_s = queue_timeout_s
-        self._sem = asyncio.Semaphore(self.max_concurrent)
-        self.in_flight = 0
-        self.waiting = 0
-        self.total_rejected = 0
-
-    async def acquire(self) -> Optional[JSONResponse]:
-        """Try to enter an inference slot; return 429 JSONResponse if saturated."""
-        if self.waiting >= self.max_queue and self.in_flight >= self.max_concurrent:
-            self.total_rejected += 1
-            return JSONResponse(
-                {"error": "overloaded", "detail": "All inference slots busy; retry shortly."},
-                status_code=429,
-                headers={"Retry-After": "2"},
-            )
-
-        self.waiting += 1
-        try:
-            await asyncio.wait_for(self._sem.acquire(), timeout=self.queue_timeout_s)
-            self.in_flight += 1
-            return None
-        except asyncio.TimeoutError:
-            self.total_rejected += 1
-            return JSONResponse(
-                {"error": "overloaded", "detail": "Queue wait timeout exceeded."},
-                status_code=429,
-                headers={"Retry-After": "3"},
-            )
-        finally:
-            self.waiting -= 1
-
-    def release(self):
-        self.in_flight = max(0, self.in_flight - 1)
-        self._sem.release()
+    def _put(self, user: str, tokens: float, ts: float) -> None:
+        self._buckets[user] = (tokens, ts)
+        self._buckets.move_to_end(user)
+        while len(self._buckets) > self.max_local_users:
+            self._buckets.popitem(last=False)

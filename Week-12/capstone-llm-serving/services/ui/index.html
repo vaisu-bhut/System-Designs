@@ -1,275 +1,211 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-font="serif">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Capstone Claude — Qwen 3.5 2B</title>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
-  <style>
-    :root {
-      --bg: #141413; --panel: #1c1c1a; --card: #242422; --border: #333330;
-      --text: #eceae4; --muted: #9b9990; --accent: #d97757; --ok: #4ade80; --warn: #fbbf24;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); display: flex; height: 100vh; }
-    aside { width: 260px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px; gap: 10px; }
-    main { flex: 1; display: flex; flex-direction: column; height: 100vh; }
-    header { padding: 12px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); }
-    .btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
-    .btn:hover { border-color: var(--accent); }
-    .btn-primary { background: var(--accent); color: #fff; border: none; font-weight: 600; }
-    .sessions { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-    .session-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; background: transparent; border: 1px solid transparent; }
-    .session-item.active, .session-item:hover { background: var(--card); border-color: var(--border); }
-    .session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-    .del-btn { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 6px; }
-    .del-btn:hover { color: #f87171; }
-    #chat { flex: 1; overflow-y: auto; padding: 24px 14%; display: flex; flex-direction: column; gap: 18px; }
-    .msg { padding: 14px 18px; border-radius: 12px; line-height: 1.55; max-width: 100%; }
-    .msg.user { background: var(--card); align-self: flex-end; max-width: 78%; }
-    .msg.assistant { background: transparent; border: 1px solid var(--border); }
-    .thinking-box { background: #1e1d1a; border-left: 3px solid var(--warn); padding: 8px 12px; margin-bottom: 10px; border-radius: 6px; font-size: 12px; color: var(--muted); }
-    .stats-bar { margin-top: 8px; font-size: 11px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
-    .badge { background: var(--card); padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border); }
-    .composer { padding: 14px 14% 20px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
-    .composer-row { display: flex; gap: 10px; }
-    textarea { flex: 1; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; font-family: inherit; font-size: 14px; resize: none; height: 52px; }
-    .toggles { display: flex; gap: 16px; font-size: 12px; color: var(--muted); align-items: center; flex-wrap: wrap; }
-    pre { background: #0e0e0d; padding: 12px; border-radius: 8px; overflow-x: auto; border: 1px solid var(--border); }
-    code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; }
-    dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 18px; width: min(560px, 92vw); }
-    dialog::backdrop { background: rgba(0,0,0,0.65); }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Same policy the server sends as a header (frame-ancestors only works there). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Chat with Qwen3.5-2B served by llama.cpp on a GPU pool with a CPU fallback.">
+  <title>Capstone · Qwen3.5-2B</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="boot.js"></script>
+  <script src="markdown.js" defer></script>
+  <script src="app.js" defer></script>
 </head>
 <body>
-  <aside>
-    <button class="btn btn-primary" onclick="newChat()">+ New Conversation</button>
-    <div style="font-size:12px;color:var(--muted);margin-top:4px;">User ID:
-      <input id="userId" value="demo-user" style="width:130px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 6px;font-size:12px;" onchange="loadSessions()" />
-    </div>
-    <div class="sessions" id="sessions"></div>
-    <button class="btn" onclick="openMemory()">Memory &amp; Preferences</button>
-    <button class="btn" onclick="openMetrics()">Live /metrics</button>
-  </aside>
-
-  <main>
-    <header>
-      <div><strong>Design Claude</strong> <span style="color:var(--muted);font-size:12px;">Qwen 3.5 2B (Q4_K_M) • AWS ECS GPU</span></div>
-      <div id="liveBadge" class="badge" style="color:var(--ok);">Ready</div>
-    </header>
-
-    <div id="chat"></div>
-
-    <div class="composer">
-      <div class="composer-row">
-        <textarea id="prompt" placeholder="Ask anything... (try asking for a Mermaid diagram!)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send();}"></textarea>
-        <button class="btn btn-primary" onclick="send()">Send</button>
+  <a class="skip" href="#input">Skip to the message box</a>
+  <div class="app" id="app">
+    <!-- Conversations -->
+    <aside class="sidebar" id="sidebar" aria-label="Conversations">
+      <div class="sidebar-head">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><rect class="brand-bg" width="32" height="32" rx="8"/><path class="brand-fg" d="M9 11h14M9 16h10M9 21h6"/></svg></span>
+          <span class="brand-name">Capstone</span>
+        </div>
+        <button class="icon-btn" id="sidebarCollapse" type="button" aria-label="Hide sidebar" title="Hide sidebar"><span class="icon" data-icon="sidebar"></span></button>
       </div>
-      <div class="toggles">
-        <label><input type="checkbox" id="streamToggle" checked /> Stream SSE</label>
-        <label><input type="checkbox" id="thinkingToggle" /> Enable Thinking</label>
-        <label><input type="checkbox" id="incognitoToggle" /> Incognito (Don't Save)</label>
+      <button class="new-chat" id="newChat" type="button"><span class="icon" data-icon="plus"></span><span>New chat</span><kbd>Ctrl K</kbd></button>
+      <div class="search">
+        <span class="icon" data-icon="search"></span>
+        <input id="search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
       </div>
-    </div>
-  </main>
+      <nav class="conv-list" id="convList" aria-label="Recent chats"></nav>
+      <div class="sidebar-foot">
+        <button class="side-link" id="openMemory" type="button"><span class="icon" data-icon="bookmark"></span><span>Memory</span></button>
+        <button class="side-link" id="openSettings" type="button"><span class="icon" data-icon="gear"></span><span>Settings</span></button>
+        <div class="whoami" id="whoami" title="Your ID: rate limits, memory and saved chats are per ID"></div>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
 
-  <dialog id="memoryModal">
-    <h3 style="margin-top:0;">User Memory (DynamoDB)</h3>
-    <p style="font-size:13px;color:var(--muted);">Stored per user and injected into the system prompt.</p>
-    <textarea id="memoryText" style="width:100%;height:110px;"></textarea>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
-      <button class="btn" onclick="memoryModal.close()">Cancel</button>
-      <button class="btn btn-primary" onclick="saveMemory()">Save</button>
+    <!-- Conversation -->
+    <main class="main" id="main">
+      <header class="topbar">
+        <button class="icon-btn" id="sidebarOpen" type="button" aria-label="Show sidebar" title="Show sidebar"><span class="icon" data-icon="sidebar"></span></button>
+        <h1 class="conv-title" id="convTitle">New chat</h1>
+        <button class="model-pill" id="modelPill" type="button" aria-label="Model and system status">
+          <span class="status-dot" id="statusDot" data-state="unknown"></span>
+          <span id="modelName">Qwen3.5-2B</span>
+        </button>
+        <button class="icon-btn" id="panelToggle" type="button" aria-label="Show system panel" aria-pressed="false" title="System panel (Ctrl /)"><span class="icon" data-icon="pulse"></span></button>
+      </header>
+
+      <div class="scroller" id="scroller">
+        <section class="empty" id="empty" aria-labelledby="greeting">
+          <span class="brand-mark big" aria-hidden="true"><svg viewBox="0 0 32 32"><rect class="brand-bg" width="32" height="32" rx="8"/><path class="brand-fg" d="M9 11h14M9 16h10M9 21h6"/></svg></span>
+          <h2 id="greeting">Hello</h2>
+          <p class="empty-sub">A 2-billion-parameter model on servers we run ourselves: a GPU pool, with a CPU pool ready if the GPU fails. Answers stream as they are written.</p>
+          <div class="suggestions" id="suggestions">
+            <button type="button" class="suggestion" data-prompt="Explain Little's Law with a coffee-shop example, then show how it sizes a pool of LLM decode slots."><span class="icon" data-icon="chart"></span><span>Explain Little's Law with a coffee-shop example</span></button>
+            <button type="button" class="suggestion" data-prompt="Write a Python function that retries an HTTP request with exponential backoff and jitter. Keep it short and explain each choice."><span class="icon" data-icon="code"></span><span>Write a retry helper with exponential backoff</span></button>
+            <button type="button" class="suggestion" data-prompt="Compare Amazon SQS and Apache Kafka for a background job queue. Answer with a short table, then a one-line recommendation."><span class="icon" data-icon="table"></span><span>Compare SQS and Kafka in a table</span></button>
+            <button type="button" class="suggestion" data-prompt="Give me a 3-day study plan for a system design interview, as a checklist."><span class="icon" data-icon="list"></span><span>Plan 3 days of system design prep</span></button>
+          </div>
+        </section>
+        <div class="thread" id="thread" hidden></div>
+      </div>
+      <button class="jump" id="jump" type="button" hidden aria-label="Scroll to the latest message"><span class="icon" data-icon="arrowDown"></span></button>
+
+      <form class="composer" id="composer" autocomplete="off">
+        <div class="busy-note" id="busyNote" hidden></div>
+        <div class="composer-box" id="composerBox">
+          <label class="sr-only" for="input">Message</label>
+          <textarea id="input" rows="1" placeholder="Message Capstone…" enterkeyhint="send"></textarea>
+          <div class="composer-row">
+            <div class="composer-tools">
+              <button type="button" class="chip" id="thinkingChip" aria-pressed="false" title="Let the model reason step by step before it answers (slower, and it gets extra tokens for the reasoning)"><span class="icon" data-icon="sparkle"></span><span>Thinking</span></button>
+              <div class="seg seg-sm" id="lengthSeg" role="radiogroup" aria-label="Answer length"></div>
+            </div>
+            <span class="counter" id="counter"></span>
+            <button type="submit" class="send" id="send" aria-label="Send message" title="Send (Enter)" disabled><span class="icon" data-icon="arrowUp"></span></button>
+          </div>
+        </div>
+        <p class="disclaimer">Capstone runs a small open model and can be wrong. Check anything important.</p>
+      </form>
+    </main>
+
+    <!-- Live system panel -->
+    <aside class="panel" id="panel" aria-labelledby="panelTitle" hidden>
+      <div class="panel-head">
+        <div>
+          <h2 id="panelTitle">System</h2>
+          <p class="panel-sub" id="gatewayInfo">Connecting…</p>
+        </div>
+        <button class="icon-btn" id="panelClose" type="button" aria-label="Close system panel"><span class="icon" data-icon="x"></span></button>
+      </div>
+      <section class="panel-sec">
+        <h3>Inference pools</h3>
+        <div class="pool-cards" id="poolCards"></div>
+      </section>
+      <section class="panel-sec">
+        <h3>Last minute <span class="hint">this gateway</span></h3>
+        <div class="tiles" id="outcomeTiles"></div>
+        <div class="stackbar" id="outcomeBar" aria-hidden="true"></div>
+      </section>
+      <section class="panel-sec">
+        <h3>Latency <span class="hint">last 5 minutes</span></h3>
+        <div class="tiles" id="latencyTiles"></div>
+      </section>
+      <section class="panel-sec">
+        <h3>Capacity</h3>
+        <p class="capacity" id="capacityText">–</p>
+      </section>
+      <footer class="panel-foot">
+        <a href="/metrics" target="_blank" rel="noopener">/metrics</a>
+        <a href="/v1/capacity" target="_blank" rel="noopener">/v1/capacity</a>
+        <span id="updatedAgo"></span>
+      </footer>
+    </aside>
+  </div>
+
+  <div class="sr-only" id="announcer" aria-live="polite" aria-atomic="true"></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="dlg">
+      <header class="dlg-head">
+        <h2 id="settingsTitle">Settings</h2>
+        <button class="icon-btn" type="button" data-close aria-label="Close"><span class="icon" data-icon="x"></span></button>
+      </header>
+      <div class="dlg-body">
+        <div class="field">
+          <label for="userIdInput">Your ID</label>
+          <div class="field-row">
+            <input id="userIdInput" maxlength="64" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn" id="newIdBtn">New ID</button>
+          </div>
+          <p class="help">Rate limits, memory and saved chats belong to an ID. It is not a password: anyone who types the same ID shares them.</p>
+        </div>
+        <div class="field">
+          <span class="label" id="themeLabel">Theme</span>
+          <div class="seg" id="themeSeg" role="radiogroup" aria-labelledby="themeLabel">
+            <button type="button" role="radio" data-value="system">System</button>
+            <button type="button" role="radio" data-value="light">Light</button>
+            <button type="button" role="radio" data-value="dark">Dark</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="label" id="fontLabel">Answer font</span>
+          <div class="seg" id="fontSeg" role="radiogroup" aria-labelledby="fontLabel">
+            <button type="button" role="radio" data-value="serif">Serif</button>
+            <button type="button" role="radio" data-value="sans">Sans</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="tempInput">Creativity <output id="tempOut" for="tempInput"></output></label>
+          <input type="range" id="tempInput" min="0" max="1.5" step="0.1">
+          <p class="help">The sampling temperature. Lower is focused and repeatable; higher is more varied.</p>
+        </div>
+        <div class="field">
+          <span class="label">Keyboard</span>
+          <dl class="keys">
+            <dt><kbd>Enter</kbd></dt><dd>Send</dd>
+            <dt><kbd>Shift</kbd> <kbd>Enter</kbd></dt><dd>New line</dd>
+            <dt><kbd>Esc</kbd></dt><dd>Stop the answer</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>New chat</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>/</kbd></dt><dd>System panel</dd>
+          </dl>
+        </div>
+        <div class="field">
+          <span class="label">Data</span>
+          <button type="button" class="btn btn-danger" id="clearAllBtn">Delete all chats on this device</button>
+        </div>
+      </div>
     </div>
   </dialog>
 
-  <dialog id="metricsModal">
-    <h3 style="margin-top:0;">Gateway + llama-server /metrics</h3>
-    <pre id="metricsBody" style="max-height:55vh;font-size:12px;"></pre>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
-      <button class="btn" onclick="openMetrics()">Refresh</button>
-      <button class="btn btn-primary" onclick="metricsModal.close()">Close</button>
+  <dialog id="memoryDialog" aria-labelledby="memoryTitle">
+    <div class="dlg">
+      <header class="dlg-head">
+        <h2 id="memoryTitle">Memory</h2>
+        <button class="icon-btn" type="button" data-close aria-label="Close"><span class="icon" data-icon="x"></span></button>
+      </header>
+      <div class="dlg-body">
+        <p class="help">Notes about you that the gateway adds to every chat, such as “I prefer short answers with Python examples.” Kept in DynamoDB under your ID.</p>
+        <label class="sr-only" for="memoryText">Memory notes</label>
+        <textarea id="memoryText" rows="6" maxlength="2000"></textarea>
+        <p class="help" id="memoryStatus"></p>
+      </div>
+      <footer class="dlg-foot">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn btn-primary" type="button" id="memorySave">Save</button>
+      </footer>
     </div>
   </dialog>
 
-  <script>
-    mermaid.initialize({ startOnLoad: false, theme: "dark" });
-    let currentConvId = crypto.randomUUID().slice(0, 8);
-
-    function uid() { return document.getElementById("userId").value.trim() || "demo-user"; }
-
-    function newChat() {
-      currentConvId = crypto.randomUUID().slice(0, 8);
-      document.getElementById("chat").innerHTML = "";
-      loadSessions();
-    }
-
-    async function loadSessions() {
-      try {
-        const res = await fetch(`/v1/conversations?user_id=${encodeURIComponent(uid())}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const el = document.getElementById("sessions");
-        el.innerHTML = "";
-        for (const c of data.conversations || []) {
-          const row = document.createElement("div");
-          row.className = "session-item" + (c.conversation_id === currentConvId ? " active" : "");
-          row.innerHTML = `<span class="session-title" onclick="selectConv('${c.conversation_id}')">${c.title}</span><button class="del-btn" onclick="delConv('${c.conversation_id}')">×</button>`;
-          el.appendChild(row);
-        }
-      } catch {}
-    }
-
-    async function selectConv(id) {
-      currentConvId = id;
-      const res = await fetch(`/v1/conversations/${id}?user_id=${encodeURIComponent(uid())}`);
-      const data = await res.json();
-      const chat = document.getElementById("chat");
-      chat.innerHTML = "";
-      for (const m of data.messages || []) appendMsg(m.role, m.content);
-      loadSessions();
-    }
-
-    async function delConv(id) {
-      await fetch(`/v1/conversations/${id}?user_id=${encodeURIComponent(uid())}`, { method: "DELETE" });
-      if (id === currentConvId) newChat(); else loadSessions();
-    }
-
-    async function openMemory() {
-      const res = await fetch(`/v1/memory?user_id=${encodeURIComponent(uid())}`);
-      const data = await res.json();
-      document.getElementById("memoryText").value = data.notes || "";
-      memoryModal.showModal();
-    }
-
-    async function saveMemory() {
-      await fetch("/v1/memory", {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: uid(), notes: document.getElementById("memoryText").value })
-      });
-      memoryModal.close();
-    }
-
-    async function openMetrics() {
-      const res = await fetch("/metrics");
-      document.getElementById("metricsBody").textContent = await res.text();
-      metricsModal.showModal();
-    }
-
-    function renderMarkdown(target, text) {
-      target.innerHTML = marked.parse(text);
-      target.querySelectorAll("pre code.language-mermaid").forEach(async (block, idx) => {
-        const div = document.createElement("div");
-        div.className = "mermaid";
-        div.textContent = block.textContent;
-        block.parentElement.replaceWith(div);
-        await mermaid.run({ nodes: [div] });
-      });
-    }
-
-    function appendMsg(role, text = "") {
-      const chat = document.getElementById("chat");
-      const div = document.createElement("div");
-      div.className = `msg ${role}`;
-      if (role === "user") div.textContent = text;
-      else renderMarkdown(div, text);
-      chat.appendChild(div);
-      chat.scrollTop = chat.scrollHeight;
-      return div;
-    }
-
-    async function send() {
-      const box = document.getElementById("prompt");
-      const text = box.value.trim();
-      if (!text) return;
-      box.value = "";
-      appendMsg("user", text);
-
-      const stream = document.getElementById("streamToggle").checked;
-      const enable_thinking = document.getElementById("thinkingToggle").checked;
-      const store_history = !document.getElementById("incognitoToggle").checked;
-      const body = {
-        messages: [{ role: "user", content: text }],
-        max_tokens: 512,
-        stream,
-        user_id: uid(),
-        enable_thinking,
-        conversation_id: store_history ? currentConvId : null,
-        store_history,
-      };
-
-      const msgDiv = appendMsg("assistant", "");
-      const thinkEl = document.createElement("details");
-      thinkEl.className = "thinking-box";
-      thinkEl.style.display = "none";
-      thinkEl.innerHTML = "<summary>Thinking process</summary><div class='think-body'></div>";
-      const contentEl = document.createElement("div");
-      const statsEl = document.createElement("div");
-      statsEl.className = "stats-bar";
-      msgDiv.append(thinkEl, contentEl, statsEl);
-
-      document.getElementById("liveBadge").textContent = "Generating...";
-      const res = await fetch("/v1/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: res.statusText }));
-        contentEl.textContent = `Blocked / Error (${res.status}): ${JSON.stringify(err)}`;
-        document.getElementById("liveBadge").textContent = `HTTP ${res.status}`;
-        return;
-      }
-
-      if (!stream) {
-        const data = await res.json();
-        if (data.thinking) { thinkEl.style.display = "block"; thinkEl.querySelector(".think-body").textContent = data.thinking; }
-        renderMarkdown(contentEl, data.text || "");
-        showStats(statsEl, data);
-        loadSessions();
-        return;
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let acc = "", thinkAcc = "", buf = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split("\n\n");
-        buf = lines.pop();
-        for (const chunk of lines) {
-          if (!chunk.startsWith("data: ")) continue;
-          const ev = JSON.parse(chunk.slice(6));
-          if (ev.type === "thinking") {
-            thinkEl.style.display = "block";
-            thinkAcc += ev.text;
-            thinkEl.querySelector(".think-body").textContent = thinkAcc;
-          } else if (ev.type === "delta") {
-            acc += ev.text;
-            renderMarkdown(contentEl, acc);
-          } else if (ev.type === "done") {
-            showStats(statsEl, ev);
-            loadSessions();
-          } else if (ev.type === "error") {
-            contentEl.textContent += `\n[Error: ${ev.reason || ev.detail}]`;
-          }
-        }
-        document.getElementById("chat").scrollTop = document.getElementById("chat").scrollHeight;
-      }
-    }
-
-    function showStats(el, s) {
-      document.getElementById("liveBadge").textContent = `${s.tokens_per_second || 0} tok/s`;
-      el.innerHTML = `<span class="badge">TTFT: ${s.ttft_ms ?? "-"} ms</span>` +
-        `<span class="badge">Total: ${s.total_ms ?? "-"} ms</span>` +
-        `<span class="badge">Tokens: ${s.output_tokens ?? 0}</span>` +
-        `<span class="badge">${s.tokens_per_second ?? 0} tok/s</span>` +
-        (s.cached ? `<span class="badge" style="color:var(--ok)">CACHE HIT</span>` : "");
-    }
-
-    loadSessions();
-  </script>
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <div class="dlg dlg-sm">
+      <div class="dlg-body">
+        <h2 id="confirmTitle"></h2>
+        <p class="help" id="confirmText"></p>
+      </div>
+      <footer class="dlg-foot">
+        <button class="btn" type="button" id="confirmNo">Cancel</button>
+        <button class="btn btn-danger" type="button" id="confirmYes">Delete</button>
+      </footer>
+    </div>
+  </dialog>
 </body>
 </html>

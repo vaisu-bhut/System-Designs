@@ -1,16 +1,38 @@
-# Local development.
+# Local test bench: the AWS topology on one machine.
 #
-# DEFAULT (recommended on Apple Silicon): run llama-server natively with Metal,
-# and only the gateway in Docker:
-#   brew install llama.cpp
-#   llama-server --model models/<FILE>.gguf --port 8080 --parallel 4 \
-#     --ctx-size 8192 --metrics --jinja
-#   docker compose up --build
+#   browser / Artillery
+#        |
+#        v
+#   alb      nginx on :8081 with the ALB's 60 s idle timeout (local/alb.conf)
+#        |
+#        v
+#   gateway  this repo's FastAPI gateway on :8000 (also serves the chat UI)
+#        |
+#        v
+#   llama-server   runs NATIVELY on the host (fast), port 8080
+#   (optional) a second llama-server on 8082 as the fallback pool
 #
-# FULL (everything in Docker, emulated amd64 on a Mac: VERY slow, use only to
-# check that the containers start):
-#   docker compose --profile full up --build
-#   (then set INFERENCE_URL=http://inference:8080 for the gateway)
+# 1. Start llama-server on the host (Qwen3.5-2B Q4_K_M, as in class):
+#      llama-server --model models/Qwen3.5-2B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 \
+#        --parallel 4 --ctx-size 8192 --metrics --jinja \
+#        --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0
+#    INFERENCE_SLOTS below MUST equal --parallel, and INFERENCE_CTX_PER_SLOT
+#    must equal --ctx-size / --parallel: the gateway sends each pool exactly as
+#    many requests as it has slots and queues the rest itself.
+# 2. docker compose up --build
+# 3. Chat UI:            http://localhost:8000
+#    Through the "ALB":  http://localhost:8081   (use this for Artillery)
+#      artillery run --target http://localhost:8081 load-test/load-test.yml
+#    Capacity numbers:   http://localhost:8081/v1/capacity
+#
+# Fallback pool demo: start a second llama-server with --port 8082 --parallel 2
+# --ctx-size 4096, then
+#   FALLBACK_URL=http://host.docker.internal:8082 docker compose up -d gateway
+# and stop the first llama-server mid-answer: answers in progress restart on
+# the fallback (streams get a "reset" event), queued requests move there too.
+#
+# FULL profile (llama-server in Docker too; slow under emulation on a Mac):
+#   docker compose --profile full up --build   and set INFERENCE_URL=http://inference:8080
 services:
   gateway:
     build: ./services/gateway
@@ -18,13 +40,50 @@ services:
       - "8000:8000"
     environment:
       INFERENCE_URL: "http://host.docker.internal:8080"
+      INFERENCE_POOL_NAME: "primary"
+      INFERENCE_POOL_LABEL: "Local llama-server (CPU)"   # shown in the UI's system panel
+      INFERENCE_SLOTS: "4"                # = llama-server --parallel
+      INFERENCE_CTX_PER_SLOT: "2048"      # = --ctx-size / --parallel
+      # First guesses for the service-time model, replaced by live timings.
+      # Measured on the dev box (8-core Ryzen, CPU only): 19.9 tok/s for a
+      # request alone, 8.5 tok/s each with 4 at once, prompt 70 tok/s.
+      INFERENCE_PRIOR_SOLO_TPS: "20"
+      INFERENCE_PRIOR_DECODE_TPS: "8.5"   # per request with all slots busy
+      INFERENCE_PRIOR_PREFILL_TPS: "70"
+      # Optional second pool. From the shell, e.g.:
+      #   FALLBACK_URL=http://host.docker.internal:8082 docker compose up -d gateway
+      FALLBACK_URL: "${FALLBACK_URL:-}"
+      FALLBACK_POOL_NAME: "fallback"
+      FALLBACK_POOL_LABEL: "Fallback llama-server (CPU)"
+      FALLBACK_SLOTS: "${FALLBACK_SLOTS:-2}"          # = that llama-server's --parallel
+      FALLBACK_CTX_PER_SLOT: "2048"
+      # On AWS the fallback is a CPU pool, much slower than the GPU primary;
+      # here both share one CPU. Lower these to make the router prefer the
+      # primary, as it would on AWS (the live model corrects them anyway).
+      FALLBACK_PRIOR_SOLO_TPS: "${FALLBACK_PRIOR_SOLO_TPS:-20}"
+      FALLBACK_PRIOR_DECODE_TPS: "${FALLBACK_PRIOR_DECODE_TPS:-15}"
+      REQUEST_DEADLINE_S: "50"            # JSON answers finish before the 60 s idle timeout
+      QUEUE_MAX_WAIT_S: "30"
       INFERENCE_READ_TIMEOUT_S: "60"
-      SAFETY_MODE: "off"
+      SAFETY_MODE: "input_output"
       ENABLE_THINKING: "false"
-      EMIT_METRICS: "false"
+      CACHE_MODE: "opt_in"
+      EMIT_METRICS: "false"               # no CloudWatch locally
       EXPOSE_DEBUG: "true"
+      UI_DIR: "/app/ui"
+    volumes:
+      - ./services/ui:/app/ui:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  alb:
+    image: nginx:1.27-alpine
+    ports:
+      - "8081:80"
+    volumes:
+      - ./local/alb.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - gateway
 
   inference:
     profiles: ["full"]
@@ -32,9 +91,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      MODEL_PATH: "/models/model.gguf"   # rename or change to your file
-      LLAMA_PARALLEL: "2"
-      LLAMA_CTX: "4096"
-      LLAMA_THREADS: "4"
+      MODEL_PATH: "/models/Qwen3.5-2B-Q4_K_M.gguf"
+      LLAMA_PARALLEL: "4"
+      LLAMA_CTX: "8192"
+      LLAMA_THREADS: "8"
     volumes:
       - ./models:/models:ro

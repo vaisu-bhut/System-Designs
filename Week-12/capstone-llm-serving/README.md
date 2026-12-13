@@ -1,73 +1,151 @@
-# INFO7375 Capstone Core: LLM Serving ("Design Claude")
+# INFO7375 Capstone: LLM Serving ("Design Claude")
 
-This repo is the working core of the capstone. It serves a small language
-model (Qwen3.5-2B, Q4_K_M GGUF) with llama.cpp on CPU in ECS Fargate, behind
-a FastAPI gateway. Students design and build everything a real assistant
-needs around it: token-based rate limiting, admission control, safety,
-conversation storage, observability, and scaling.
+A Claude-style chat service for a small model (Qwen3.5-2B, Q4_K_M GGUF)
+served by llama.cpp. A GPU pool does most of the work, a CPU pool takes the
+overflow and the GPU's failures, and a gateway in front of both makes sure
+that overload ends in a fast, polite refusal (429 with Retry-After) and
+never in a load balancer timeout.
 
 ## Architecture
 
 ```
-                         +---------------------------------------------+
-                         |  VPC (2 AZ, 1 NAT)                          |
-                         |                                             |
-  client                 |  +----------+        +-------------------+  |
-  (curl / Artillery) --->|  | public   | :80    | Gateway (Fargate) |  |
-                         |  | ALB      |------->| FastAPI :8000     |  |
-                         |  +----------+        | - RateLimiter hook|  |
-                         |                      | - SafetyFilter    |  |
-                         |                      | - EMF metrics     |  |
-                         |                      +---------+---------+  |
-                         |                                |            |
-                         |                      +---------v---------+  |
-                         |                      | internal ALB :8080|  |
-                         |                      +---------+---------+  |
-                         |                                |            |
-                         |   +----------------------------v---------+  |
-                         |   | Inference task (Fargate, 4 vCPU)     |  |
-                         |   |  1. ModelFetcher (init container)    |  |
-                         |   |     S3 -> /models/model.gguf         |  |
-                         |   |  2. llama-server :8080               |  |
-                         |   |     --parallel N slots, --metrics    |  |
-                         |   +--------------------------------------+  |
-                         +---------------------------------------------+
-                                        ^
-          S3 model bucket --------------+   (outside the stack, survives destroy)
+ browser ── CloudFront (HTTPS) ──┬── S3: chat UI
+                                 └── /v1/*, /metrics, /health ──┐
+ Artillery / curl ────────────────────────────────────── Public ALB :80 (idle timeout 120 s)
+                                                                │
+                                          Gateway x2 (FastAPI on Fargate)
+                               admission control, fair queue, failover, metrics
+                                  │              │                 │
+                              DynamoDB      ElastiCache Redis   SQS -> Lambda -> DLQ
+                              history,      shared rate limits  usage metering,
+                              memory        and cache           safety audit
+                                  │
+                       Internal ALB (idle timeout 120 s)
+                  :8080 │                              │ :8081
+     GPU pool: llama-server (CUDA)          CPU pool: llama-server
+     ECS Managed Instances, g5.xlarge       Fargate, 4 vCPU (the fallback)
+     A10G 24 GB, 8 slots                    4 slots
+              └── ModelFetcher init container: S3 -> /models/model.gguf ──┘
 ```
 
-## Request path
+With `-c use_gpu=false` there is only the CPU pool (no GPU quota needed).
 
-1. Rate limiter hook (allows everything; designing it is your job).
-2. Input safety filter (off, or a deliberately naive keyword filter).
-3. Gateway streams from llama-server, always, so time to first token (TTFT)
-   is measured even when the client asked for a non-streaming answer.
-4. Output safety filter runs as text accumulates.
-5. Metrics go to CloudWatch through Embedded Metric Format log lines.
+## What the gateway does with each request
 
-What the core does NOT do: limit how many requests it accepts, or limit how
-many tokens one request may ask for.
+`POST /v1/chat`, in order. Every step has a planned answer for its failure.
 
-The API is stateless: the client sends the whole conversation every time,
-like the real Claude Messages API.
+| Step | On failure |
+|---|---|
+| Validate the request (roles, sizes, max_tokens cap) | 400 / 413 |
+| Per-user token bucket (tokens, not requests) | 429 `rate_limited` + Retry-After |
+| Input safety filter | 400 `blocked` |
+| Load history and memory (DynamoDB) | continue without them |
+| Fit the conversation into the context window: drop the oldest turns, keep room for the answer | 400 `context_length_exceeded` only if the newest message alone does not fit |
+| Opt-in response cache, identical requests coalesced | |
+| Admission: predict this request's wait and service time in every pool, pick the pool that finishes it first | 429 `overloaded` + Retry-After, at once |
+| Wait in the gateway's fair queue (streaming clients see their position) | 429 if no slot came in time |
+| Stream from llama-server; a crash before or during the answer restarts it on another pool | 503 + Retry-After only if no pool is reachable at all |
+| Output safety check on the streamed text | answer stopped |
+| Refund unused tokens, metrics (Prometheus + CloudWatch EMF), save the turn, telemetry to SQS | |
+
+How the prediction works:
+- **Slot accounting.** Each pool receives exactly as many requests as it has decode slots, so nothing waits hidden inside llama-server.
+- **Wait prediction.** The queue in front of each pool is simulated slot by slot (Little's Law, request by request).
+- **Service time.** Time per token is modelled as `a + b x (requests running)` and fitted online from llama-server's own timings. The gateway plans for `max_tokens`, the client's own upper bound.
+- **Deadline.** A JSON request is admitted only if it can finish before the load balancer's idle timeout, with a 15% safety margin.
+
+The client hanging up stops generation at once and frees the slot. Details,
+measurements and the bugs the tests caught: `load-test/results/README.md`.
+
+## API
 
 ```
 POST /v1/chat
 {"messages":[{"role":"user","content":"hi"}], "max_tokens":200,
  "stream":false, "user_id":"alice"}
 
--> {"text":"...", "output_tokens":42, "ttft_ms":310.5, "total_ms":3120.0,
-    "tokens_per_second":14.9, "thinking_tokens":0, "blocked":false}
+-> 200 {"text":"...", "output_tokens":42, "ttft_ms":310.5, "total_ms":3120.0,
+        "tokens_per_second":14.9, "queue_ms":0.0, "pool":"gpu", "attempts":1,
+        "finish_reason":"stop", "blocked":false, "cached":false, "request_id":"..."}
+-> 429 {"error":"overloaded", "detail":"...", "retry_after_seconds":6}   + Retry-After: 6
 ```
 
-With `"stream": true` the gateway returns server-sent events:
-`{"type":"delta","text":...}` repeated, then `{"type":"done",...}` or
-`{"type":"error",...}`.
+Optional fields:
+- `conversation_id`: the server keeps the history.
+- `client_history`: `messages` is the whole conversation (the UI keeps it, so
+  stop, edit and regenerate stay exact); the server stores a copy.
+- `use_cache`: identical requests share one answer.
+- `enable_thinking`: Qwen3.5 thinking mode. Reasoning counts against
+  `max_tokens`, and a 2B model can reason until the limit and never answer,
+  so llama-server ends the reasoning after `thinking_budget` tokens (default
+  half of `max_tokens`; capped so the answer keeps 64 tokens, or half of a
+  smaller `max_tokens`).
+- `temperature`
 
-Debug endpoints (exposed on purpose; whether they should be is a spec
-question): `/debug/config`, `/debug/slots`, `/debug/metrics`.
+With `"stream": true` the answer is server-sent events:
+- `queued`: position and ETA while waiting for a slot.
+- `start`: which pool was chosen.
+- `delta` / `thinking`: text as it is generated.
+- `reset`: discard the partial answer; it restarts on another pool.
+- `done`: the same statistics as the JSON answer.
+- `error`: then the stream ends cleanly.
 
-## The one formula for this week
+Other endpoints:
+
+| Endpoint | What it returns |
+|---|---|
+| `/health` | Liveness. |
+| `/ready` | Whether any pool is accepting. |
+| `/metrics` | Prometheus text: the gateway's own metrics plus every pool's llama-server metrics, labelled by pool. |
+| `/v1/status` | The UI's system panel: each pool's health, circuit breaker, busy and waiting slots and speed; the last minute's outcomes; latency percentiles. In memory, cheap to poll. |
+| `/v1/capacity` | Live Little's Law numbers and suggested Artillery settings. |
+| `/v1/conversations` | Stored conversations. |
+| `/v1/memory` | User memory. |
+| `/debug/config` | The configuration and live state of each pool. |
+| `/debug/slots` | llama-server's slots. |
+| `/debug/metrics` | llama-server's raw metrics. |
+
+## The chat UI
+
+`services/ui/`: plain HTML, CSS and JavaScript, with no framework and no
+third-party code. CloudFront serves it from S3; locally the gateway serves it.
+
+- **Answers.** Streamed Markdown: code with highlighting and a copy button,
+  tables, lists, LaTeX math. Thinking mode shows the reasoning, folded away
+  once the answer starts.
+- **Conversations.** Stop, regenerate (each answer keeps its versions,
+  ‹ 2 / 3 ›), edit a sent message, copy. Saved in the browser and, when
+  DynamoDB is on, on the server under the user's ID. Memory and settings
+  dialogs; light and dark themes; phone layout.
+- **The system, visible.** A model pill with a health dot and a system panel
+  (`Ctrl /`): each pool's slots, speed and circuit breaker; answered,
+  turned-away and failed requests in the last minute; first-token latency;
+  capacity from Little's Law. Each answer's footer shows the pool, time to
+  first token and speed, and a request trace with the timeline.
+- **Every failure has a planned look.**
+
+  | Gateway outcome | What the user sees |
+  |---|---|
+  | Waiting for a slot | "#1 in line, about 7 s" with a progress bar |
+  | 429 overloaded or rate limited | The reason, then an automatic retry after Retry-After (countdown, 3 tries), Retry now, Cancel |
+  | A pool crashes mid-answer | "The GPU pool failed mid-answer. Starting over on CPU…", then "Recovered: …" |
+  | No pool reachable | "The model is unavailable right now", automatic retry |
+  | Safety filter | Which filter stopped it (input or output), no retry |
+  | Long conversation | "3 older messages were left out to fit the context window" |
+  | Length limit | "Stopped at the 512-token length limit. Continue" |
+
+- **Security.** A strict Content-Security-Policy (only the page's own scripts
+  and styles, no inline code, requests to its own origin only), sent by
+  CloudFront and by the gateway. Model output is escaped before any Markdown
+  is applied; links are limited to http, https and mailto; images are never
+  loaded.
+
+Tests: `node --test tests/ui/markdown.test.js` runs the renderer's tests
+(attack strings, links, lists, tables, code, math, speed), and
+`tests/test_ui.py` checks the page itself (CSP, no inline code, no
+third-party origins, only real API routes).
+
+## The one formula
 
 ```
 slots_needed          = arrival_rate x seconds_per_request
@@ -76,19 +154,103 @@ max_sustainable_rate  = slots / seconds_per_request
 
 Same as the Week 4 connection pool rule, with generation time instead of
 query time. One request holds one slot for its whole generation. One
-difference from a DB pool: busy slots share the same vCPUs, so adding slots
-makes each request slower. Measure both effects with
-`scripts/measure_throughput.py`.
+difference from a DB pool: busy slots share the same hardware, so adding
+slots makes each request slower. `scripts/measure_throughput.py` measures
+both effects; `GET /v1/capacity` computes the same numbers live.
+
+## Deploy
+
+Nothing in this repo deploys by itself. The tasks read the model from the S3
+bucket named by `model_bucket` in `cdk/cdk.json` (or `-c model_bucket=NAME`);
+`scripts/seed.py` uploads it there. Then, from `cdk/`, with AWS credentials:
+
+```
+pip install -r requirements.txt
+cdk bootstrap                    # once per account and region
+cdk deploy                       # GPU pool + CPU fallback pool
+cdk deploy -c use_gpu=false      # CPU pool only
+cdk destroy                      # when done
+```
+
+The GPU variant needs the EC2 quota "Running On-Demand G and VT instances"
+of at least 4 vCPUs per GPU task in the region. Without the quota the GPU
+service cannot start; use `-c use_gpu=false`.
+
+Every design value is a `SPEC:` default at the top of `cdk/stack.py` and can
+be overridden with `-c name=value`:
+
+| Value | Default | Meaning |
+|---|---|---|
+| `use_gpu` | true | GPU pool + CPU fallback, or CPU only |
+| `gpu_instance_types` | g5.xlarge | comma list, e.g. `g5.xlarge,g6.xlarge` |
+| `gpu_count`, `gpu_slots`, `gpu_ctx` | 1, 8, 32768 | GPU tasks, `--parallel`, total `--ctx-size` |
+| `inference_count`, `inference_slots`, `inference_ctx` | 1, 4, 8192 | the same for the CPU pool |
+| `gateway_count` | 2 | fixed; each task gets 1/N of every pool's slots |
+| `queue_max_wait_s` | 30 | longest wait for a slot |
+| `request_deadline_s` | 100 | JSON answers end by then (must be below the ALB idle timeout) |
+| `alb_idle_timeout_s` | 120 | both load balancers |
+| `use_redis` | true | rate limits and cache shared by the gateway tasks |
+| `alarm_email` | (none) | where SLO alarms are emailed |
+
+Approximate cost while running (us-east-1 on-demand prices; check the
+current AWS pricing pages before the demo):
+
+| Part | Per hour |
+|---|---|
+| g5.xlarge (GPU pool) | about $1.01 + management fee |
+| CPU pool, Fargate 4 vCPU / 8 GB | about $0.20 |
+| Two gateway tasks, 0.5 vCPU / 1 GB each | about $0.05 |
+| NAT gateway, two ALBs, Redis t4g.micro | about $0.12 |
+| **Total** | **about $1.40 + management fee** |
+
+ECS Managed Instances bills the EC2 price plus a management fee per instance;
+the fee for each instance type is on the ECS Managed Instances pricing page.
+CloudFront, DynamoDB, SQS and Lambda cost cents. Data transfer is not
+included.
+
+Check the stack without deploying: `python -m pytest tests/test_stack.py`
+synthesizes the GPU, CPU-only and no-Redis variants and checks, among other things:
+- The gateways' slot shares add up to each server's `--parallel`.
+- Timeouts nest under the ALB's: a misconfiguration fails synthesis.
+- The inference pools accept traffic from the gateway only.
+- CloudFront sends the UI's security headers (the same CSP as the gateway),
+  and a UI redeploy clears CloudFront's cache.
+
+## Run and test locally
+
+```
+llama-server --model models/Qwen3.5-2B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 \
+  --parallel 4 --ctx-size 8192 --metrics --jinja --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0
+docker compose up -d --build     # gateway :8000 (+ UI), ALB stand-in :8081
+python -m pytest tests/          # unit, end-to-end and stack tests
+```
+
+`docker-compose.yml` explains the optional second llama-server for a local
+failover demo. The ALB stand-in (`local/alb.conf`) has the ALB's idle
+timeout, so local load tests see what graders would see.
+
+To work on the UI, or rehearse the demo's failure states without AWS:
+
+```
+python scripts/ui_bench.py real            # UI + gateway on :8100, your llama-server behind it
+python scripts/ui_bench.py faults          # UI + gateway on :8200, two fake pools ("gpu", "cpu")
+python scripts/ui_bench.py set gpu down    # then break a pool: down | error | crash | ok
+```
+
+`down` fails the GPU pool's health check (the panel shows "Down" and traffic
+moves to the CPU pool); `error` makes every answer fail, and three in a row
+open the circuit breaker; `ok` mends it. Throughout, users get answers and
+the panel's "Failed (5xx)" stays at 0.
 
 ## Comparison with Week 4
 
 | Property | Week 4 Microservices | Capstone LLM Serving |
 |---|---|---|
-| Scarce resource | DB connections in a shared pool | Decode slots and vCPUs in llama-server |
-| Cost of one request | ~10-100 ms of a connection | ~5-30 s of a slot (measure yours) |
-| Load test rates | 100/s collapse, 20/s containment | ~2/s collapse, ~0.3/s containment |
+| Scarce resource | DB connections in a shared pool | Decode slots and GPU/vCPUs in llama-server |
+| Cost of one request | ~10-100 ms of a connection | ~3-30 s of a slot (measure yours) |
+| Load test rates | 100/s collapse, 20/s containment | ~0.5/s collapse, ~0.1/s containment on CPU |
 | Unit of rate limiting | Requests | Tokens (one request can be 50 or 5,000) |
-| Primary instrument | Internal ALB latency per service | Slots busy vs queued, TTFT p99 |
+| Primary instrument | Internal ALB latency per service | Slots busy vs queued, TTFT p95 |
 | Timeout risk | Long timeouts hold connections | ALB idle timeout cuts silent responses |
 | Cold start | Seconds (small image) | Model download + load before healthy |
 | Failure that stays up but is wrong | Payment 402s | Safety filter bypass |
@@ -96,16 +258,22 @@ makes each request slower. Measure both effects with
 ## Repo layout
 
 ```
-cdk/                 app.py, stack.py (all SPEC values, overridable with -c)
-services/gateway/    FastAPI gateway (rate limiter hook, safety Strategy)
-services/inference/  llama.cpp llama-server image + entrypoint
+cdk/                     app.py, stack.py (all SPEC values, overridable with -c)
+services/gateway/        main.py (routes), scheduler.py (admission, fair queue,
+                         latency model, circuit breakers), context_window.py
+                         (sliding window, thinking budget), upstream.py, config.py,
+                         metrics.py, rate_limiter.py, cache.py, storage.py, safety.py
+services/inference/      llama.cpp llama-server image + entrypoint (CPU or CUDA base)
 services/model_fetcher/  init container, S3 -> task volume
-scripts/seed.py      upload the model to S3
-scripts/measure_throughput.py  single-slot vs full-load tokens/s, Little's Law
-scripts/break_scenarios.py     Break phase CLI (A-D, bonus E-F)
-load-test/           load-test.yml (collapse), load-test-containment.yml
-docker-compose.yml   local gateway (+ optional emulated inference)
-LOCAL_SETUP.md       install llama.cpp, get or quantize the model, run locally
-RUNBOOK.md           every command from model download to teardown
-ASSIGNMENT.md        student assignment (Parts 1-4, capstone extensions)
+services/telemetry_lambda/  SQS consumer: usage totals, safety audit
+services/ui/             chat UI: index.html, app.js, markdown.js (safe renderer),
+                         app.css (S3 + CloudFront; served by the gateway locally)
+scripts/                 seed.py, measure_throughput.py, break_scenarios.py,
+                         ui_bench.py (UI with a real or a fake, breakable backend)
+load-test/               Artillery files; results/ holds measurements and the
+                         before/after report
+local/alb.conf           local stand-in for the ALB (60 s idle timeout)
+tests/                   pytest: unit, end-to-end (fake llama-servers), CDK stack, UI;
+                         ui/markdown.test.js (node --test)
+docker-compose.yml       local bench
 ```
