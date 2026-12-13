@@ -159,7 +159,10 @@
     store.get("settings", {})
   );
   const ID_RE = /^[\w.@-]{1,64}$/;
-  if (!ID_RE.test(settings.userId || "")) settings.userId = "user-" + randomHex(4);
+  // An ID is the only key to its chats and memory (the API has no login), so a
+  // generated one is 128 random bits: as hard to guess as an AES key.
+  const newUserId = () => "user-" + randomHex(16);
+  if (!ID_RE.test(settings.userId || "")) settings.userId = newUserId();
   const saveSettings = () => store.set("settings", settings);
   saveSettings();
 
@@ -1621,7 +1624,7 @@
     $("openSettings").addEventListener("click", openSettings);
     $("openMemory").addEventListener("click", openMemory);
     $("memorySave").addEventListener("click", saveMemory);
-    $("newIdBtn").addEventListener("click", () => { const id = "user-" + randomHex(4); $("userIdInput").value = id; setUserId(id); });
+    $("newIdBtn").addEventListener("click", () => { const id = newUserId(); $("userIdInput").value = id; setUserId(id); });
     $("userIdInput").addEventListener("change", (e) => setUserId(e.target.value));
     $("userIdInput").addEventListener("keydown", (e) => { if (e.key === "Enter") setUserId(e.target.value); });
     $("tempInput").addEventListener("input", (e) => {

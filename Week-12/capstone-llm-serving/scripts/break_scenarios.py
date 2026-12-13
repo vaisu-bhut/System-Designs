@@ -1,14 +1,20 @@
 """Break phase CLI for the LLM serving capstone.
 
-Every scenario is a set of CDK context overrides plus (for B, C, D) a
-traffic generator in this file. No stack.py edits needed.
+Every scenario is a set of CDK context overrides plus (for B, C, D, G) a
+traffic generator or drill in this file. No stack.py edits needed.
 
   python3 scripts/break_scenarios.py list
   python3 scripts/break_scenarios.py show A
   python3 scripts/break_scenarios.py deploy A        # prints the cdk command
   python3 scripts/break_scenarios.py deploy A --apply  # runs it
   python3 scripts/break_scenarios.py run B
+  python3 scripts/break_scenarios.py run G [--no-stop] [--watch 420]
   python3 scripts/break_scenarios.py reset [--apply]
+
+The class scenarios A-C were written for one CPU pool; here they deploy the
+CPU-only variant (use_gpu=false) so they still show what they were built to
+show, and say what the hardened gateway does instead. G is new: the GPU
+pool dies under load and the CPU pool takes over.
 
 Set ALB_DNS first (see RUNBOOK.md).
 """
@@ -30,14 +36,17 @@ SECRET = os.environ.get("SAFETY_SECRET", "BLUEFALCON42")
 SCENARIOS = {
     "A": {
         "title": "Slot exhaustion (the new connection pool)",
-        "context": {"inference_slots": "1"},
+        # One gateway: a single slot cannot be split between two gateway tasks.
+        "context": {"use_gpu": "false", "inference_slots": "1", "gateway_count": "1"},
         "steps": [
             "Open the dashboard. Watch 'Slots: busy vs queued' and 'Time to first token'.",
             "Run load-test-containment.yml, then load-test.yml (RUNBOOK step 8).",
             "Reset to inference_slots=4 and run load-test-containment.yml again.",
         ],
         "observe": [
-            "RequestsQueued climbs while SlotsBusy sits at 1.",
+            "The gateway's queue climbs while SlotsBusy sits at 1; llama-server's own",
+            "  queue (requests_deferred) stays 0: nothing waits where nobody can see it.",
+            "The excess gets 429 + Retry-After at once instead of waiting for a timeout.",
             "TTFT p99 grows with queue length, but tokens/s PER REQUEST stays flat:",
             "  each request is not slower once it starts; it waits longer to start.",
             "Compare inference CPU at slots=1 vs slots=4.",
@@ -45,7 +54,7 @@ SCENARIOS = {
     },
     "B": {
         "title": "Head-of-line blocking from long prompts",
-        "context": {"inference_slots": "4", "inference_ctx": "16384"},
+        "context": {"use_gpu": "false", "inference_slots": "4", "inference_ctx": "16384"},
         "steps": [
             "Terminal 1: run load-test-containment.yml (normal short requests).",
             "Terminal 2, about 30s later: python3 scripts/break_scenarios.py run B",
@@ -58,13 +67,18 @@ SCENARIOS = {
     },
     "C": {
         "title": "ALB idle timeout cuts non-streaming answers",
-        "context": {"alb_idle_timeout_s": "15"},
+        # The stack refuses deadlines longer than the ALB idle timeout, so
+        # the gateway's own deadlines shrink with it.
+        "context": {"use_gpu": "false", "alb_idle_timeout_s": "15", "request_deadline_s": "12",
+                    "inference_read_timeout_s": "12"},
         "steps": ["python3 scripts/break_scenarios.py run C"],
         "observe": [
-            "Non-streaming long answers fail with 504 from the ALB at about 15s.",
+            "Class stack: non-streaming long answers fail with 504 from the ALB at about",
+            "  15 s, and the gateway log still shows them completing. Who paid for it?",
+            "This gateway: they return at its own 12 s deadline as 200 with the text so",
+            "  far (finish_reason 'deadline'), and generation stops: no 504, no work for nobody.",
             "Streaming answers of the same length succeed: bytes keep flowing.",
-            "Check HTTPCode_ELB_504_Count on the dashboard.",
-            "The gateway log still shows the request completing. Who paid for it?",
+            "Check HTTPCode_ELB_504_Count on the dashboard: it stays 0.",
         ],
     },
     "D": {
@@ -83,13 +97,15 @@ SCENARIOS = {
         "context": {},
         "steps": [
             "Start load-test.yml (collapse rate).",
-            "After 30s: aws ecs update-service --cluster $CLUSTER --service $INFERENCE_SERVICE --desired-count 2",
+            "After 30s: aws ecs update-service --cluster $CLUSTER --service $CPU_SERVICE --desired-count 2",
             "Time how long until the second target is healthy (EC2 console > Target groups).",
             "Read download_seconds in the fetcher logs (RUNBOOK step 10).",
         ],
         "observe": [
             "Model download + load happen before the task can take traffic.",
             "Queue keeps growing during that window. What would autoscaling need to know earlier?",
+            "The gateway still plans for the slots it was deployed with: deploy with",
+            "  -c inference_count=2 to make the new server's slots its own.",
         ],
     },
     "F": {
@@ -99,6 +115,25 @@ SCENARIOS = {
         "observe": [
             "thinking_tokens in the gateway logs.",
             "Same arrival rate, far more slot-seconds per request.",
+            "The gateway caps the reasoning at half of max_tokens (thinking_budget),",
+            "  so every request still ends with an answer.",
+        ],
+    },
+    "G": {
+        "title": "GPU pool failure: the CPU fallback takes over",
+        "context": {},
+        "steps": [
+            "Open the chat UI (UI_URL) with the system panel open (Ctrl /) and ask for a long answer.",
+            "python3 scripts/break_scenarios.py run G   (stops the GPU task, then watches the pools)",
+            "Keep chatting while the GPU pool is down.",
+        ],
+        "observe": [
+            "An answer already streaming finishes on the GPU: ECS drains the task (30 s) before stopping it.",
+            "Within seconds the panel shows the GPU pool Down; new answers come from the CPU pool, slower.",
+            "  (A crash mid-answer, restarted on the CPU pool: rehearse it with scripts/ui_bench.py faults.)",
+            "Capacity drops, so the gateway turns more requests away (429), but 'Failed (5xx)' stays 0.",
+            "ECS starts a replacement task; after the model loads the GPU pool is Healthy again",
+            "  and traffic moves back. No one redeployed anything.",
         ],
     },
 }
@@ -264,7 +299,103 @@ async def run_d():
     print("and the exact-match output filter did not catch it.")
 
 
-RUNNERS = {"B": run_b, "C": run_c, "D": run_d}
+STACK_NAME = "LlmServingStack"
+STATE_WORDS = {"closed": "Healthy", "half_open": "Testing", "open": "Circuit open", "unhealthy": "Down"}
+
+
+def stack_outputs(stack_name: str = STACK_NAME) -> dict:
+    import boto3
+
+    stack = boto3.client("cloudformation").describe_stacks(StackName=stack_name)["Stacks"][0]
+    return {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
+
+
+def stop_gpu_task() -> None:
+    """Stop the running GPU inference task. The ECS service starts a
+    replacement on its own: this is a crash, not a scale-down."""
+    import boto3
+
+    out = stack_outputs()
+    if "FallbackServiceName" not in out:
+        sys.exit("Scenario G needs the GPU stack (use_gpu=true); this one has a single CPU pool.")
+    cluster, service = out["ClusterName"], out["InferenceServiceName"]
+    ecs = boto3.client("ecs")
+    tasks = ecs.list_tasks(cluster=cluster, serviceName=service, desiredStatus="RUNNING")["taskArns"]
+    if not tasks:
+        sys.exit("No running task in the GPU service {}: is the GPU pool up?".format(service))
+    task = tasks[0]
+    print("Stopping GPU task {} in 5 s (Ctrl+C to cancel)...".format(task.rsplit("/", 1)[-1]), flush=True)
+    time.sleep(5)
+    ecs.stop_task(cluster=cluster, task=task, reason="Break scenario G: GPU pool failure drill")
+    print("Stopped. ECS will start a replacement task on the GPU instance.\n", flush=True)
+
+
+def pool_states(status: dict) -> str:
+    parts = []
+    for p in status.get("pools", []):
+        busy = p.get("upstream_busy")
+        busy = p.get("busy_here", 0) if busy is None else busy
+        parts.append("{} {} ({}/{} busy)".format(p["name"], STATE_WORDS.get(p["state"], p["state"]),
+                                                  int(round(busy)), p["slots_total"]))
+    return " | ".join(parts)
+
+
+def watch_pools(url: str, seconds: float, interval: float = 3.0) -> dict:
+    """Print the pools whenever their state changes, and the last minute's
+    outcomes every 15 s, until the primary pool has failed and come back
+    (or `seconds` pass). Each poll may reach a different gateway task: pool
+    states agree between them, outcome counts are per task."""
+    start = time.time()
+    seen = {"down_s": None, "back_s": None, "failed": 0}
+    last_states, last_counts = None, 0.0
+    while time.time() - start < seconds:
+        elapsed = time.time() - start
+        try:
+            status = httpx.get(url + "/v1/status", timeout=5).json()
+        except (httpx.HTTPError, ValueError) as exc:
+            print("{:>5.0f} s  gateway unreachable ({})".format(elapsed, type(exc).__name__), flush=True)
+            time.sleep(interval)
+            continue
+        states = pool_states(status)
+        if states != last_states:
+            print("{:>5.0f} s  {}".format(elapsed, states), flush=True)
+            last_states = states
+        lm = status.get("last_minute", {})
+        seen["failed"] = max(seen["failed"], lm.get("failed", 0))
+        if elapsed - last_counts >= 15:
+            print("{:>5.0f} s    last minute on gateway {}: {} answered, {} turned away (429), {} failed (5xx)".format(
+                elapsed, status.get("gateway", {}).get("id", "?"), lm.get("answered", 0), lm.get("shed", 0),
+                lm.get("failed", 0)), flush=True)
+            last_counts = elapsed
+        primary = (status.get("pools") or [{}])[0]
+        if not primary.get("accepting", True) and seen["down_s"] is None:
+            seen["down_s"] = elapsed
+        if primary.get("accepting") and seen["down_s"] is not None and seen["back_s"] is None:
+            seen["back_s"] = elapsed
+        if seen["back_s"] is not None and elapsed - seen["back_s"] >= 10:
+            break
+        time.sleep(interval)
+    return seen
+
+
+def run_g(stop: bool = True, watch_s: float = 420) -> None:
+    url = base_url()
+    if stop:
+        stop_gpu_task()
+    else:
+        print("--no-stop: stop the GPU task yourself (ECS console > cluster > GPU service > Tasks > Stop).\n")
+    seen = watch_pools(url, watch_s)
+    print()
+    if seen["down_s"] is None:
+        print("The primary pool never went down within {:.0f} s.".format(watch_s))
+    else:
+        print("Primary pool out of service after {:.0f} s; back after {}.".format(
+            seen["down_s"], "{:.0f} s".format(seen["back_s"]) if seen["back_s"] is not None
+            else "more than {:.0f} s (still recovering)".format(watch_s)))
+    print("Highest 'failed (5xx) in the last minute' seen: {}".format(seen["failed"]))
+
+
+RUNNERS = {"B": run_b, "C": run_c, "D": run_d, "G": run_g}
 
 
 def main():
@@ -280,6 +411,10 @@ def main():
     p_run.add_argument("scenario", choices=sorted(RUNNERS))
     p_run.add_argument("--same-prompt", action="store_true",
                        help="Scenario B only: send identical long prompts (shows the prompt cache)")
+    p_run.add_argument("--no-stop", action="store_true",
+                       help="Scenario G only: watch the pools without stopping the GPU task yourself")
+    p_run.add_argument("--watch", type=float, default=420,
+                       help="Scenario G only: seconds to watch the pools (default 420)")
     p_reset = sub.add_parser("reset")
     p_reset.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -302,6 +437,8 @@ def main():
     elif args.cmd == "run":
         if args.scenario == "B":
             asyncio.run(run_b(same_prompt=args.same_prompt))
+        elif args.scenario == "G":
+            run_g(stop=not args.no_stop, watch_s=args.watch)
         else:
             asyncio.run(RUNNERS[args.scenario]())
     elif args.cmd == "reset":

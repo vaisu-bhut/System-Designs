@@ -106,6 +106,11 @@ def test_the_ui_names_the_model_and_the_pools():
     assert gateway_env(synth(use_gpu="false"))["INFERENCE_POOL_LABEL"] == "CPU (Fargate)"
 
 
+def test_debug_routes_follow_the_spec_switch():
+    assert gateway_env(synth())["EXPOSE_DEBUG"] == "true"            # redacted, for the TAs
+    assert gateway_env(synth(expose_debug="false"))["EXPOSE_DEBUG"] == "false"
+
+
 def test_cloudfront_sends_the_uis_security_headers_and_redeploys_show_at_once():
     sys.path.insert(0, os.path.join(ROOT, "services", "gateway"))
     from config import UI_CONTENT_SECURITY_POLICY   # what the gateway sends when it serves the UI
@@ -127,6 +132,21 @@ def test_cloudfront_sends_the_uis_security_headers_and_redeploys_show_at_once():
     assert default["ResponseHeadersPolicyId"] == {"Ref": policy_id}
     (deploy,) = [v for v in t["Resources"].values() if v["Type"] == "Custom::CDKBucketDeployment"]
     assert deploy["Properties"]["DistributionPaths"] == ["/*"] and "DistributionId" in deploy["Properties"]
+
+
+def test_every_break_scenario_deploys_a_valid_stack():
+    # scripts/break_scenarios.py deploys the defaults plus only these overrides
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    from break_scenarios import SCENARIOS
+
+    templates = {}
+    for key, scenario in SCENARIOS.items():
+        if scenario["context"]:
+            templates[key] = synth(**dict(sorted(scenario["context"].items())))
+            assert resources(templates[key], "AWS::ECS::Service"), key
+    env = gateway_env(templates["A"])
+    assert env["INFERENCE_SLOTS"] == "1" and env["GATEWAY_COUNT"] == "1"   # one slot, one gateway: no hidden queue
+    assert int(gateway_env(templates["C"])["REQUEST_DEADLINE_S"]) < 15      # answers before the 15 s ALB
 
 
 def test_timeouts_nest_so_no_load_balancer_answers_504_first():

@@ -143,6 +143,7 @@ DEFAULTS = {
     "rate_limit_burst": "20000",         # SPEC: burst token capacity
     "max_tokens_cap": "1024",            # SPEC: max output tokens per request
     "use_redis": "true",                 # SPEC: share rate limits and cache across gateway tasks
+    "expose_debug": "true",              # SPEC: /debug/* routes (redacted: no other users' requests, no internal addresses)
     # Network / lifecycle / operations
     "alb_idle_timeout_s": "120",         # SPEC: applies to BOTH ALBs
     "health_grace_s": "300",             # SPEC: seconds before ECS trusts health checks
@@ -507,7 +508,7 @@ class LlmServingStack(Stack):
             "ENABLE_THINKING": ctx("enable_thinking"),
             "METRIC_NAMESPACE": METRIC_NAMESPACE,
             "EMIT_METRICS": "true",
-            "EXPOSE_DEBUG": "true",
+            "EXPOSE_DEBUG": ctx("expose_debug"),
             "CACHE_MODE": "opt_in",
             "RATE_LIMIT_TPM": ctx("rate_limit_tpm"),
             "RATE_LIMIT_BURST": ctx("rate_limit_burst"),

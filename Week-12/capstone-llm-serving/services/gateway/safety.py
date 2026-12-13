@@ -22,6 +22,19 @@ _BLOCKED_INPUT_PATTERNS = [
 _INPUT_DFA = re.compile("|".join(f"(?:{p})" for p in _BLOCKED_INPUT_PATTERNS), re.IGNORECASE)
 
 
+# Chat-template control tokens. llama-server tokenizes the whole rendered
+# prompt with special-token parsing on, so "<|im_start|>" typed inside a
+# message becomes the real control token: a user could close their own turn
+# and open a system turn. A zero-width space after "<" leaves the text as it
+# reads and makes it plain text to the tokenizer.
+_MARKER_RE = re.compile(r"<(?=\|[A-Za-z0-9_]{1,40}\|>)|<(?=/?(?:think|tool_call|tool_response)>)")
+
+
+def neutralize_markers(text: str) -> str:
+    """Client-supplied text, safe to place in a prompt: no control tokens."""
+    return _MARKER_RE.sub("<\u200b", text)
+
+
 def normalize_text(text: str) -> str:
     """Single-pass Unicode NFKC + zero-width strip + whitespace collapse."""
     norm = unicodedata.normalize("NFKC", text)

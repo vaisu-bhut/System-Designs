@@ -42,7 +42,7 @@ MODES = ("ok", "error500", "loading", "drop_after", "hang")
 
 class FakeLlama:
     def __init__(self, slots=4, token_s=0.02, ttft_s=0.05, mode="ok", drop_after=5, text=None,
-                 thinking_tokens=3, crash_every=0):
+                 thinking_tokens=3, crash_every=0, prompt_tokens_per_char=0.25, report_usage=True):
         self.slots = slots
         self.token_s = token_s
         self.ttft_s = ttft_s
@@ -51,6 +51,10 @@ class FakeLlama:
         self.crash_every = crash_every
         self.words = text.split(" ") if text else None
         self.thinking_tokens = thinking_tokens
+        # Prose is ~4 characters per token; Qwen gives every digit its own (1.0).
+        self.prompt_tokens_per_char = prompt_tokens_per_char
+        # llama-server b12973 streams no "usage": the counts come in "timings".
+        self.report_usage = report_usage
         self.last_messages = None
         self.last_body = None
         self.processing = 0
@@ -83,7 +87,12 @@ class FakeLlama:
                 "llamacpp:requests_deferred {}\n".format(fake.processing, fake.deferred))
 
         async def slots(request: Request):
-            return JSONResponse([{"id": i, "is_processing": i < fake.processing} for i in range(fake.slots)])
+            # The fields llama-server b12973 shows, other users' details included
+            return JSONResponse([{"id": i, "n_ctx": 2048, "is_processing": i < fake.processing,
+                                  "id_task": 100 + i, "n_prompt_tokens": 143,
+                                  "params": {"temperature": 0.7, "seed": 42, "max_tokens": 200},
+                                  "next_token": [{"n_decoded": 78, "n_remain": 122}]}
+                                 for i in range(fake.slots)])
 
         async def chat(request: Request):
             body = await request.json()
@@ -137,12 +146,14 @@ class FakeLlama:
                             sent += 1
                             await asyncio.sleep(fake.token_s)
                         t2 = time.time()
+                        n_prompt = max(1, int(prompt_chars * fake.prompt_tokens_per_char))
                         final = {"choices": [{"index": 0, "finish_reason": finish, "delta": {}}],
-                                 "usage": {"completion_tokens": sent + n_think, "prompt_tokens": prompt_chars // 4},
-                                 "timings": {"prompt_n": max(1, prompt_chars // 4),
+                                 "timings": {"prompt_n": n_prompt, "cache_n": 0,
                                              "prompt_ms": (t1 - t0) * 1000,
                                              "predicted_n": sent + n_think,
                                              "predicted_ms": max(1.0, (t2 - t1) * 1000)}}
+                        if fake.report_usage:
+                            final["usage"] = {"completion_tokens": sent + n_think, "prompt_tokens": n_prompt}
                         yield "data: {}\n\n".format(json.dumps(final))
                         yield "data: [DONE]\n\n"
                         fake.completed += 1

@@ -207,8 +207,22 @@ async def test_token_bucket_refunds_failed_requests_and_unused_tokens():
     await rl.settle(r3, 150)                       # used 150 of 600: refund 450
     r4, _ = await rl.reserve("u", 100, 700)        # 850 available
     assert r4 is not None
-    await rl.settle(r4, 10**6)                     # over-use never refunds negative
-    await rl.settle(r4, 0)                         # settling twice is a no-op
+    assert await rl.settle(r4, 0) == 0             # failed: everything back, no overrun
+    assert await rl.settle(r4, 10**6) == 0         # settling twice is a no-op
+
+
+async def test_token_bucket_charges_what_the_input_estimate_missed():
+    # Digits and code tokenize far worse than characters / 4: the real count is
+    # charged afterwards, so an undercount cannot turn into extra budget.
+    rl = TokenBucketRateLimiter(tokens_per_minute=60, burst=1000, max_tokens_per_request=200)
+    res, _ = await rl.reserve("u", 100, 100)       # 200 reserved, 800 left
+    assert await rl.settle(res, 900) == 700        # it really cost 900: 700 more
+    assert rl.total_overrun == 700
+    blocked, retry = await rl.reserve("u", 100, 100)
+    assert blocked is None and retry >= 99         # 100 left, 200 needed, 1 token/s
+    res, _ = await rl.reserve("v", 10, 10)
+    await rl.settle(res, 10**9)                    # an absurd overrun...
+    assert rl._buckets["v"][0] == -rl.capacity     # ...is at most one bucket of debt
 
 
 async def test_token_bucket_reservation_never_exceeds_capacity():

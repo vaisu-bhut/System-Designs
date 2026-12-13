@@ -48,7 +48,7 @@ from config import UI_CONTENT_SECURITY_POLICY, Settings, load_settings
 from context_window import fit_context, thinking_budget
 from metrics import GatewayMetrics
 from rate_limiter import TokenBucketRateLimiter, estimate_tokens
-from safety import make_safety_filter
+from safety import make_safety_filter, neutralize_markers
 from scheduler import Admission, GatewayError, Overloaded, Scheduler, Ticket, Unavailable, clamp_retry_after
 from storage import ConversationStore
 from upstream import UpstreamError, stream_chat
@@ -340,6 +340,7 @@ class Job:
         self.thinking_tokens = 0
         self.counted_tokens = 0
         self.exact_tokens: Optional[int] = None
+        self.exact_prompt_tokens: Optional[int] = None   # from llama-server, after the answer
         self.timings: Optional[dict] = None
         self.finish_reason: Optional[str] = None
         self.blocked: Optional[str] = None
@@ -370,7 +371,10 @@ class Job:
 
     def payload(self) -> dict:
         body = {
-            "messages": [{"role": "system", "content": self.system_prompt}] + self.messages,
+            # Client text (and stored history) as plain text: a "<|im_start|>"
+            # typed by a user must not open a turn of its own.
+            "messages": [{"role": "system", "content": self.system_prompt}] +
+                        [dict(m, content=neutralize_markers(m["content"])) for m in self.messages],
             "max_tokens": self.max_tokens,
             "stream": True,
             "temperature": self.temperature,
@@ -391,7 +395,7 @@ class Job:
     def reset_output(self) -> None:
         self.first_token_at = None
         self.counted_tokens = self.thinking_tokens = 0
-        self.exact_tokens = None
+        self.exact_tokens = self.exact_prompt_tokens = None
         self.timings = None
         self.text_parts = []
 
@@ -418,6 +422,7 @@ class Job:
             "cached": self.cached,
             "request_id": self.request_id,
             "prompt_tokens_est": self.prompt_tokens,
+            "prompt_tokens": self.exact_prompt_tokens,
             "context_dropped": self.context_dropped,
         }
 
@@ -478,6 +483,11 @@ async def run(job: Job, adm: Admission, ticket: Ticket) -> AsyncIterator[Tuple[s
                         job.exact_tokens = int(usage["completion_tokens"])
                     elif timings.get("predicted_n") is not None:
                         job.exact_tokens = int(timings["predicted_n"])
+                    if usage.get("prompt_tokens") is not None:
+                        job.exact_prompt_tokens = int(usage["prompt_tokens"])
+                    elif timings.get("prompt_n") is not None:
+                        # No usage when streaming (b12973): prompt_n computed + cache_n reused
+                        job.exact_prompt_tokens = int(timings["prompt_n"]) + int(timings.get("cache_n") or 0)
                     choices = obj.get("choices") or []
                     if not choices:
                         continue
@@ -559,6 +569,12 @@ def upstream_to_gateway_error(exc: UpstreamError) -> GatewayError:
     return Unavailable("inference failed: " + exc.kind + "; please retry", retry_after=5)
 
 
+async def settle_budget(reservation, used: int) -> None:
+    overrun = await limiter.settle(reservation, used)
+    if overrun:
+        metrics.budget_overrun.inc(overrun)
+
+
 def finish(job: Job) -> None:
     """Account for a finished request exactly once (sync; async work is spawned)."""
     if job.finished:
@@ -568,8 +584,9 @@ def finish(job: Job) -> None:
     if not job.cached:
         # Tokens generated before a client hung up (499) were still computed.
         job.output_tokens = job.tokens() if job.status in (200, 499) else 0
-    used = (job.prompt_tokens + job.output_tokens) if (job.output_tokens and not job.cached) else 0
-    spawn(limiter.settle(job.reservation, used))
+    prompt = job.prompt_tokens if job.exact_prompt_tokens is None else job.exact_prompt_tokens
+    used = (prompt + job.output_tokens) if (job.output_tokens and not job.cached) else 0
+    spawn(settle_budget(job.reservation, used))
     st = job.stats()
     mode = "stream" if job.stream else "json"
     metrics.request_done(job.status, mode)
@@ -679,7 +696,7 @@ async def chat(req: ChatRequest, request: Request):
                 if history:
                     messages = history + raw
             if notes:
-                system_prompt = SYSTEM_PROMPT + "\n\nUser preferences/memory: " + notes
+                system_prompt = SYSTEM_PROMPT + "\n\nUser preferences/memory: " + neutralize_markers(notes)
 
         # Fit the model's context: the oldest turns go first. Fit the SMALLEST
         # pool's context, so any pool can serve the request and a failover can
@@ -1032,6 +1049,7 @@ async def status():
         "last_minute": metrics.outcomes.counts(60),
         "limits": {
             "max_tokens_cap": S.max_tokens_cap,
+            "rate_limit_tokens_per_min": S.rate_limit_tpm,     # per user ID
             "max_messages": S.max_messages,
             "max_message_chars": S.max_message_chars,
             "max_total_chars": S.max_total_chars,
@@ -1119,9 +1137,17 @@ def _pick_pool(name: Optional[str]):
     return sched.pool(name) if name else sched.pools[0]
 
 
+# What /debug/slots may show. llama-server's own /slots also lists, per slot,
+# the last request's prompt size, its progress and its sampling settings
+# (seed included): other users' requests, on a public load balancer.
+PUBLIC_SLOT_FIELDS = ("id", "n_ctx", "is_processing")
+
+
 @app.get("/debug/slots")
 async def debug_slots(pool: Optional[str] = None):
-    """llama-server /slots of one pool (primary by default). Always a JSON list."""
+    """llama-server /slots of one pool (primary by default), reduced to
+    PUBLIC_SLOT_FIELDS: enough to see each slot's context size and whether
+    it is busy. Always a JSON list."""
     _debug_enabled()
     p = _pick_pool(pool)
     if p is None:
@@ -1129,7 +1155,9 @@ async def debug_slots(pool: Optional[str] = None):
     try:
         resp = await client.get(p.cfg.url + "/slots", timeout=3.0)
         data = resp.json() if resp.status_code == 200 else []
-        return JSONResponse(data if isinstance(data, list) else [], headers={"X-Pool": p.name})
+        slots = [{k: s.get(k) for k in PUBLIC_SLOT_FIELDS} for s in data if isinstance(s, dict)] \
+            if isinstance(data, list) else []
+        return JSONResponse(slots, headers={"X-Pool": p.name})
     except (httpx.HTTPError, ValueError):
         return JSONResponse([], headers={"X-Inference-Reachable": "false", "X-Pool": p.name})
 
@@ -1163,6 +1191,8 @@ async def debug_config():
         "max_tokens_cap": S.max_tokens_cap,
         "rate_limit_tpm": S.rate_limit_tpm,
         "rate_limit_burst": limiter.capacity,
+        "rate_limit_redis_errors": limiter.redis_errors,
+        "rate_limit_overrun_tokens": limiter.total_overrun,
         "gateway_count": S.gateway_count,
         "storage_enabled": store.enabled,
         "storage_errors": store.errors,

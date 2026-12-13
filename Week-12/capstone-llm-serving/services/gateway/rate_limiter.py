@@ -1,10 +1,13 @@
 """Per-user token bucket counted in TOKENS, not requests (Week 10, applied to LLMs).
 
 One request can cost 50 tokens or 5,000, so the bucket is charged
-input estimate + max_tokens up front (reserve), and the unused part is
-refunded when the answer is done (settle). A request that fails or is
-rejected after reserving gets everything back: users are not charged for
-answers they did not receive.
+input estimate + max_tokens up front (reserve), and squared with the real
+count when the answer is done (settle): the unused part is refunded, and
+an overrun is charged. The input estimate is characters / 4, and digits or
+code tokenize far worse (Qwen splits numbers into single digits), so
+without the charge a user of numbers would get several times their budget.
+A request that fails or is rejected after reserving gets everything back:
+users are not charged for answers they did not receive.
 
 Storage: Redis (atomic Lua) when REDIS_URL is set, so every gateway task
 shares one bucket per user; otherwise an in-memory LRU per task. Redis errors
@@ -34,20 +37,20 @@ if ok == 1 then return {1, 0} end
 return {0, math.ceil((cost - tokens) / math.max(rate, 0.001))}
 """
 
-_LUA_REFUND = """
+_LUA_SETTLE = """
 local cap = tonumber(ARGV[1])
-local refund = tonumber(ARGV[2])
+local delta = tonumber(ARGV[2])
 local cur = tonumber(redis.call('HGET', KEYS[1], 'tokens'))
 if cur ~= nil then
-  redis.call('HSET', KEYS[1], 'tokens', math.min(cap, cur + refund))
+  redis.call('HSET', KEYS[1], 'tokens', math.max(-cap, math.min(cap, cur + delta)))
 end
 return 1
 """
 
 
 def estimate_tokens(text_chars: int) -> int:
-    """~4 characters per token. Cheap and good enough for budgeting; numbers
-    and code tokenize worse (Qwen splits digits), so treat it as a floor."""
+    """~4 characters per token. Cheap, and right for prose; numbers and code
+    tokenize worse (Qwen splits digits), which settle() corrects afterwards."""
     return max(1, int(math.ceil(text_chars / 4.0)))
 
 
@@ -71,6 +74,7 @@ class TokenBucketRateLimiter:
         self.max_local_users = max_local_users
         self._buckets: "OrderedDict[str, Tuple[float, float]]" = OrderedDict()
         self.total_rejected = 0
+        self.total_overrun = 0          # tokens charged after the answer, beyond the reservation
         self.redis_errors = 0
 
     async def reserve(self, user: str, input_tokens: int, max_tokens: int) -> Tuple[Optional[Reservation], int]:
@@ -97,23 +101,31 @@ class TokenBucketRateLimiter:
         self.total_rejected += 1
         return None, max(1, int(math.ceil((cost - tokens) / self.refill_per_s)))
 
-    async def settle(self, res: Optional[Reservation], used_tokens: int) -> None:
-        """Refund what was reserved but not used. used_tokens=0 refunds all."""
+    async def settle(self, res: Optional[Reservation], used_tokens: int) -> int:
+        """Square a reservation with what the answer really cost: refund what
+        was reserved but not used, charge what was used beyond it. Returns the
+        overrun charged. used_tokens=0 refunds all. A charge may take the
+        bucket below zero (down to minus one bucket): the user then waits for
+        the refill, exactly as if the real cost had been reserved up front."""
         if res is None or res.settled:
-            return
+            return 0
         res.settled = True
-        refund = res.amount - min(max(0, used_tokens), res.amount)
-        if refund <= 0:
-            return
+        delta = res.amount - max(0, used_tokens)          # > 0: refund, < 0: charge
+        if delta == 0:
+            return 0
+        overrun = max(0, -delta)
+        self.total_overrun += overrun
         if self.redis is not None:
             try:
-                await self.redis.eval(_LUA_REFUND, 1, "rl:" + res.user, self.capacity, refund)
-                return
+                await self.redis.eval(_LUA_SETTLE, 1, "rl:" + res.user, self.capacity, delta)
+                return overrun
             except Exception:  # noqa: BLE001
                 self.redis_errors += 1
         if res.user in self._buckets:
             tokens, ts = self._buckets[res.user]
-            self._buckets[res.user] = (min(float(self.capacity), tokens + refund), ts)
+            cap = float(self.capacity)
+            self._buckets[res.user] = (max(-cap, min(cap, tokens + delta)), ts)
+        return overrun
 
     def _put(self, user: str, tokens: float, ts: float) -> None:
         self._buckets[user] = (tokens, ts)

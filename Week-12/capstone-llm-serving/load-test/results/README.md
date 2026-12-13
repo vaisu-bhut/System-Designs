@@ -28,6 +28,28 @@ afterwards, for nobody: the slowest at 79 s.
 
 Raw files: `baseline-*.json|txt` (before), `after-*.json|txt` (after).
 
+## The final code, at calibrated rates
+
+The class's files assume one CPU deployment's speed. The final run first
+measured this machine with `scripts/calibrate_load_tests.py` (4 slots, 25.2 s
+per 200-token answer with all busy: 0.16 requests/s), then ran both tests at
+the rates it set: half of capacity and three times capacity.
+
+| Test | Arrivals | Answered | 429 | 5xx | Client failures | Answers: median / p95 | Refusals |
+|---|---:|---:|---:|---:|---:|---|---|
+| Containment | 19 in 240 s | 19 | 0 | 0 | 0 | 10.2 / 11.7 s | |
+| Collapse | 29 in 60 s | 16 | 13 | 0 | 0 | 33.9 / 39.7 s | under 0.05 s |
+
+The run covered:
+- the gateway as committed, with the debug routes redacted;
+- the token budget settled with llama-server's real counts;
+- chat-template markers neutralized.
+
+Files:
+- `numbers-local.md`: the measurement, the rates, the commands and these results.
+- `final-local-*.json|txt`: Artillery's own reports.
+- `local-calibrated/`: the two Artillery files that were run.
+
 ## Capacity numbers (`scripts/measure_throughput.py --slots 4`)
 
 | | Before | After |
@@ -88,11 +110,24 @@ pool plus a CPU fallback pool, this needs both pools down at the same time.
 
 ## Tests
 
-`pytest` runs 27 tests in about 60 s:
-- 14 unit tests: scheduler math, latency model, fair queue, circuit breaker, token bucket.
-- 13 end-to-end tests: the real gateway process against fake llama-servers that crash, stall, refuse connections, report "loading", or are slow.
+When this report was first written, `pytest` ran 27 tests. The suite has
+since grown to 71:
 
-The end-to-end suite fails if the gateway ever prints a traceback.
+| Group | Tests | What they cover |
+|---|---:|---|
+| Unit | 22 | Scheduler math, the latency model, the fair queue, circuit breakers, the token bucket (refunds and overruns), context fitting |
+| End-to-end | 21 | The real gateway process against fake llama-servers that crash, stall, refuse connections, report "loading", or are slow |
+| CDK stack | 15 | The synthesized stack, with no AWS account |
+| Scripts | 7 | Calibration, the Artillery summary, scenario G's pool watcher |
+| UI page | 6 | The page, its CSP and its routes |
+
+`node --test tests/ui/markdown.test.js` adds 28 tests of the Markdown
+renderer.
+
+The end-to-end suite has two global checks:
+- it fails if the gateway ever prints a traceback;
+- every failure-path test ends by checking that no slot is left busy or
+  queued, and that no llama-server is still generating.
 
 ## Reproduce
 
@@ -100,9 +135,23 @@ The end-to-end suite fails if the gateway ever prints a traceback.
 llama-server --model models/Qwen3.5-2B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 --parallel 4 --ctx-size 8192 --metrics --jinja --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0
 docker compose up -d --build
 python scripts/measure_throughput.py --url http://localhost:8081 --slots 4
-artillery run --target http://localhost:8081 load-test/load-test-containment.yml
-artillery run --target http://localhost:8081 load-test/load-test.yml
+git show a909f9e:Week-12/capstone-llm-serving/load-test/load-test-containment.yml > load-test/class-containment.yml
+git show a909f9e:Week-12/capstone-llm-serving/load-test/load-test.yml > load-test/class-collapse.yml
+artillery run --target http://localhost:8081 load-test/class-containment.yml   # 12 arrivals in 240 s
+artillery run --target http://localhost:8081 load-test/class-collapse.yml      # 30 arrivals in 60 s
 python -m pytest tests/
+```
+
+The before/after columns used the class's files as shipped (commit a909f9e);
+`load-test/load-test*.yml` now hold the rates calibrated for the cloud stack.
+
+The final run, at rates calibrated for this machine:
+
+```
+python scripts/calibrate_load_tests.py --url http://localhost:8081 --label local --emit load-test/results/local-calibrated
+artillery run --target http://localhost:8081 --output load-test/results/final-local-containment.json load-test/results/local-calibrated/load-test-containment.yml
+artillery run --target http://localhost:8081 --output load-test/results/final-local-collapse.json load-test/results/local-calibrated/load-test.yml
+python scripts/summarize_artillery.py "load-test/results/final-local-*.json" --append load-test/results/numbers-local.md
 ```
 
 The "before" gateway image is kept as `capstone-llm-serving-gateway:baseline`.

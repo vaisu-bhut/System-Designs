@@ -1,0 +1,12 @@
+# Everything to run the tests, the load-test scripts and the CDK synthesis
+# on a laptop (the images install their own requirements):
+#   python -m venv .venv
+#   .venv/bin/pip install -r requirements-dev.txt        (Windows: .venv\Scripts\pip)
+-r services/gateway/requirements.txt
+-r cdk/requirements.txt
+-r scripts/requirements.txt
+pytest>=9.2
+pytest-asyncio>=1.5
+PyYAML>=6.0
+cfn-lint>=1.63       # optional: lint the synthesized CloudFormation templates
+pip-audit            # optional: python -m pip_audit -r services/gateway/requirements.lock --no-deps --disable-pip

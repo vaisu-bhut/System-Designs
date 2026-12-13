@@ -162,6 +162,8 @@ class GatewayMetrics:
         self.output_tokens = Counter("gateway_output_tokens_total", "Generated tokens, by pool.")
         self.disconnects = Counter("gateway_client_disconnects_total", "Clients that left before the answer; generation cancelled.")
         self.cache = Counter("gateway_cache_total", "Response cache lookups (opt-in), by result.")
+        self.budget_overrun = Counter("gateway_budget_overrun_tokens_total",
+                                      "Tokens charged after an answer beyond its reservation: the input estimate was low.")
         self.duration = Histogram("gateway_request_duration_seconds", "Total time per chat request.", LATENCY_BUCKETS)
         self.ttft = Histogram("gateway_ttft_seconds", "Time to first token, from arrival at the gateway.", TTFT_BUCKETS)
         self.queue_wait = Histogram("gateway_queue_wait_seconds", "Time spent waiting for a decode slot.", WAIT_BUCKETS)
@@ -184,7 +186,7 @@ class GatewayMetrics:
             "gateway_uptime_seconds {}".format(_num(time.time() - self.started)),
         ]
         for m in (self.requests, self.rejections, self.upstream_errors, self.retries, self.failovers,
-                  self.output_tokens, self.disconnects, self.cache, self.duration, self.ttft,
+                  self.output_tokens, self.disconnects, self.cache, self.budget_overrun, self.duration, self.ttft,
                   self.queue_wait, self.gauges):
             parts.append(m.render())
         return "\n".join(parts) + "\n"

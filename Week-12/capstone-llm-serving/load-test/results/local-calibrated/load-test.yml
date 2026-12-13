@@ -1,0 +1,42 @@
+# COLLAPSE test: arrivals above what the system can serve. Rates from
+# scripts/calibrate_load_tests.py, measured 2026-12-12.
+#
+#   primary pool: 4 slots, 25.2 s per 200-token answer with all busy -> 0.16 requests/s
+#   max sustainable rate = sum of slots / seconds per answer = 0.16 requests/s
+#
+# 29 arrivals over 60 s = 0.48 requests/s, 3.0x capacity. Little's Law:
+# 0.48/s x 25.2 s = about 12 primary-pool slots needed; the system has 4
+# primary slots.
+# Expect answers up to capacity and the rest turned away at once with 429 +
+# Retry-After. Never a 5xx, never a load balancer timeout.
+# arrivalCount, not arrivalRate: Artillery 2 needs a whole-number arrivalRate.
+#
+# Recalibrate after every deploy:
+#   python scripts/calibrate_load_tests.py --url http://$ALB_DNS --label aws --write
+# Run: artillery run --target http://$ALB_DNS load-test/load-test.yml
+config:
+  target: "http://localhost:8000"
+  http:
+    timeout: 180          # Artillery's default is 10 s: far too short for an LLM
+  phases:
+    - name: "collapse"
+      duration: 60
+      arrivalCount: 29
+  payload:
+    path: "prompts.csv"
+    fields:
+      - "prompt"
+    order: sequence
+    skipHeader: true
+scenarios:
+  - name: "chat"
+    flow:
+      - post:
+          url: "/v1/chat"
+          json:
+            messages:
+              - role: "user"
+                content: "{{ prompt }}"
+            max_tokens: 200
+            stream: false
+            user_id: "artillery"

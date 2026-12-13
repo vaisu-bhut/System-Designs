@@ -783,8 +783,7 @@ class Scheduler:
         for p in self.pools:
             rps, tps = p.stats.rolling()
             out.append({
-                "name": p.name,
-                "url": p.cfg.url,
+                "name": p.name,              # not the URL: internal addresses stay internal
                 "state": p.state(),
                 "healthy": p.healthy,
                 "health_detail": p.health_detail,

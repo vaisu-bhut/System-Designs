@@ -1,0 +1,11 @@
+Pools: primary (4 slots)
+Warming up...
+Phase 1: one request at a time, 3 times
+Phase 2: 4 requests at once, twice (every slot of the primary pool busy)
+
+primary pool: 4 slots, 25.2 s per 200-token answer with all busy -> 0.16 requests/s
+capacity: 0.16 requests/s over 4 slots
+containment     19 arrivals / 240 s = 0.08/s (0.50x capacity)  -> load-test-containment.yml
+collapse        29 arrivals /  60 s = 0.48/s (3.04x capacity)  -> load-test.yml
+wrote calibrated copies to load-test/results/local-calibrated
+wrote load-test/results/numbers-local.md

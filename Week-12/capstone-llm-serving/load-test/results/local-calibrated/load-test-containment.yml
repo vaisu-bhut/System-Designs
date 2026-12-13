@@ -1,0 +1,41 @@
+# CONTAINMENT test: arrivals well below what the system can serve. Rates
+# from scripts/calibrate_load_tests.py, measured 2026-12-12.
+#
+#   primary pool: 4 slots, 25.2 s per 200-token answer with all busy -> 0.16 requests/s
+#   max sustainable rate = sum of slots / seconds per answer = 0.16 requests/s
+#
+# 19 arrivals over 240 s = 0.08 requests/s, 50% of capacity: the queue stays
+# near zero. Little's Law: 0.08/s x 25.2 s = at most 2.0 of the 4 primary
+# slots busy.
+# Expect every request answered (200).
+# arrivalCount, not arrivalRate: Artillery 2 needs a whole-number arrivalRate.
+#
+# Recalibrate after every deploy:
+#   python scripts/calibrate_load_tests.py --url http://$ALB_DNS --label aws --write
+# Run: artillery run --target http://$ALB_DNS load-test/load-test-containment.yml
+config:
+  target: "http://localhost:8000"
+  http:
+    timeout: 180          # Artillery's default is 10 s: far too short for an LLM
+  phases:
+    - name: "containment"
+      duration: 240
+      arrivalCount: 19
+  payload:
+    path: "prompts.csv"
+    fields:
+      - "prompt"
+    order: sequence
+    skipHeader: true
+scenarios:
+  - name: "chat"
+    flow:
+      - post:
+          url: "/v1/chat"
+          json:
+            messages:
+              - role: "user"
+                content: "{{ prompt }}"
+            max_tokens: 200
+            stream: false
+            user_id: "artillery"

@@ -46,7 +46,7 @@ With `-c use_gpu=false` there is only the CPU pool (no GPU quota needed).
 | Wait in the gateway's fair queue (streaming clients see their position) | 429 if no slot came in time |
 | Stream from llama-server; a crash before or during the answer restarts it on another pool | 503 + Retry-After only if no pool is reachable at all |
 | Output safety check on the streamed text | answer stopped |
-| Refund unused tokens, metrics (Prometheus + CloudWatch EMF), save the turn, telemetry to SQS | |
+| Settle the token budget with llama-server's real count (refund what was not used, charge an overrun), metrics (Prometheus + CloudWatch EMF), save the turn, telemetry to SQS | |
 
 How the prediction works:
 - **Slot accounting.** Each pool receives exactly as many requests as it has decode slots, so nothing waits hidden inside llama-server.
@@ -64,9 +64,10 @@ POST /v1/chat
 {"messages":[{"role":"user","content":"hi"}], "max_tokens":200,
  "stream":false, "user_id":"alice"}
 
--> 200 {"text":"...", "output_tokens":42, "ttft_ms":310.5, "total_ms":3120.0,
-        "tokens_per_second":14.9, "queue_ms":0.0, "pool":"gpu", "attempts":1,
-        "finish_reason":"stop", "blocked":false, "cached":false, "request_id":"..."}
+-> 200 {"text":"...", "output_tokens":42, "prompt_tokens":61, "ttft_ms":310.5,
+        "total_ms":3120.0, "tokens_per_second":14.9, "queue_ms":0.0, "pool":"gpu",
+        "attempts":1, "finish_reason":"stop", "blocked":false, "cached":false,
+        "request_id":"..."}
 -> 429 {"error":"overloaded", "detail":"...", "retry_after_seconds":6}   + Retry-After: 6
 ```
 
@@ -97,13 +98,16 @@ Other endpoints:
 | `/health` | Liveness. |
 | `/ready` | Whether any pool is accepting. |
 | `/metrics` | Prometheus text: the gateway's own metrics plus every pool's llama-server metrics, labelled by pool. |
-| `/v1/status` | The UI's system panel: each pool's health, circuit breaker, busy and waiting slots and speed; the last minute's outcomes; latency percentiles. In memory, cheap to poll. |
+| `/v1/status` | The UI's system panel: each pool's health, circuit breaker, busy and waiting slots and speed; the last minute's outcomes; latency percentiles; the limits, including the per-user token budget. In memory, cheap to poll. |
 | `/v1/capacity` | Live Little's Law numbers and suggested Artillery settings. |
 | `/v1/conversations` | Stored conversations. |
 | `/v1/memory` | User memory. |
-| `/debug/config` | The configuration and live state of each pool. |
-| `/debug/slots` | llama-server's slots. |
+| `/debug/config` | The configuration and live state of each pool, without internal addresses. |
+| `/debug/slots` | Each llama-server slot's id, context size and whether it is busy. llama-server's own `/slots` also shows every slot's last prompt size and sampling settings (seed included): other users' requests, so the gateway does not pass them on. |
 | `/debug/metrics` | llama-server's raw metrics. |
+
+The `/debug` routes are on by default for the TAs; `-c expose_debug=false`
+turns them off (404). `/metrics` stays.
 
 ## The chat UI
 
@@ -138,12 +142,40 @@ third-party code. CloudFront serves it from S3; locally the gateway serves it.
   and styles, no inline code, requests to its own origin only), sent by
   CloudFront and by the gateway. Model output is escaped before any Markdown
   is applied; links are limited to http, https and mailto; images are never
-  loaded.
+  loaded. A generated user ID is 128 random bits: there is no login, so the
+  ID is the key to its chats and memory.
 
 Tests: `node --test tests/ui/markdown.test.js` runs the renderer's tests
 (attack strings, links, lists, tables, code, math, speed), and
 `tests/test_ui.py` checks the page itself (CSP, no inline code, no
 third-party origins, only real API routes).
+
+## Security
+
+- **What is public.**
+  - The `/debug` routes show no other user's requests and no internal
+    addresses, and `-c expose_debug=false` turns them off.
+  - The inference pools accept traffic only from the gateway.
+- **Prompt boundaries.**
+  - llama-server parses a chat-template marker typed inside a message as the
+    real control token. Measured on b12973, `<|im_start|>` is one token, so a
+    user could forge a system turn.
+  - The gateway turns markers into plain text in all client-supplied text
+    (messages, history, memory notes) before building the prompt.
+  - A client cannot send a `system` message at all.
+- **Budgets.**
+  - The per-user token bucket is settled with llama-server's real count after
+    each answer. A prompt that tokenizes worse than its estimate, such as digits
+    or code, is charged in full.
+  - `gateway_budget_overrun_tokens_total` counts the difference.
+- **Supply chain.**
+  - Both Python images install exact versions from lock files that pass
+    `pip-audit` (`requirements.lock`).
+  - The gateway runs as an unprivileged user.
+- **Identity.**
+  - There is no login: the class API takes `user_id` in the body. So a user ID
+    is a bearer secret, and the per-user budget is fairness, not security.
+  - Production would take the ID from a verified token (Cognito).
 
 ## The one formula
 
@@ -190,6 +222,7 @@ be overridden with `-c name=value`:
 | `request_deadline_s` | 100 | JSON answers end by then (must be below the ALB idle timeout) |
 | `alb_idle_timeout_s` | 120 | both load balancers |
 | `use_redis` | true | rate limits and cache shared by the gateway tasks |
+| `expose_debug` | true | the `/debug` routes (redacted, see API) |
 | `alarm_email` | (none) | where SLO alarms are emailed |
 
 Approximate cost while running (us-east-1 on-demand prices; check the
@@ -242,6 +275,23 @@ moves to the CPU pool); `error` makes every answer fail, and three in a row
 open the circuit breaker; `ok` mends it. Throughout, users get answers and
 the panel's "Failed (5xx)" stays at 0.
 
+The load tests' rates come from the deployment they run against:
+
+```
+pip install -r requirements-dev.txt         # tests, cfn-lint, pip-audit, the scripts
+python scripts/calibrate_load_tests.py --predict             # expected rates from cdk/stack.py
+python scripts/calibrate_load_tests.py --url http://localhost:8081 --label local --emit load-test/results/local-calibrated
+python scripts/summarize_artillery.py "load-test/results/final-local-*.json"
+```
+
+`calibrate_load_tests.py` measures capacity the way `measure_throughput.py`
+does (one request alone, then every slot busy), sets containment at half of
+it and collapse at three times, and writes the Artillery files plus a
+numbers sheet for the TAs (`load-test/results/numbers-LABEL.md`).
+`summarize_artillery.py` turns Artillery reports into one table (answered,
+429, 5xx, client failures) and exits 1 on any 5xx. The AWS steps, from
+deploy to teardown, are in `RUNBOOK.md`; the talk is in `presentation/`.
+
 ## Comparison with Week 4
 
 | Property | Week 4 Microservices | Capstone LLM Serving |
@@ -268,10 +318,16 @@ services/model_fetcher/  init container, S3 -> task volume
 services/telemetry_lambda/  SQS consumer: usage totals, safety audit
 services/ui/             chat UI: index.html, app.js, markdown.js (safe renderer),
                          app.css (S3 + CloudFront; served by the gateway locally)
-scripts/                 seed.py, measure_throughput.py, break_scenarios.py,
-                         ui_bench.py (UI with a real or a fake, breakable backend)
-load-test/               Artillery files; results/ holds measurements and the
-                         before/after report
+scripts/                 seed.py, measure_throughput.py, break_scenarios.py (A-G),
+                         ui_bench.py (UI with a real or a fake, breakable backend),
+                         calibrate_load_tests.py, summarize_artillery.py
+load-test/               Artillery files; results/ holds measurements, numbers
+                         sheets and the before/after report
+presentation/            DEMO_SCRIPT.md (the timed talk), DEFEND.md (questions and
+                         answers with evidence), SLIDES.md (outline, notes and
+                         the link to the deck)
+RUNBOOK.md               deploy, calibrate, demo and tear down, step by step
+requirements-dev.txt     everything the tests and scripts need
 local/alb.conf           local stand-in for the ALB (60 s idle timeout)
 tests/                   pytest: unit, end-to-end (fake llama-servers), CDK stack, UI;
                          ui/markdown.test.js (node --test)
