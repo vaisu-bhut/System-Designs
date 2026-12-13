@@ -1,0 +1,12 @@
+# Exact versions the model fetcher image installs (boto3 and its
+# dependencies, the same versions as the tested gateway image, 2026-12-12);
+# pip-audit found no known vulnerabilities in them. Regenerate after a
+# deliberate upgrade with pip freeze in the rebuilt image, then re-audit:
+#   python -m pip_audit -r services/model_fetcher/requirements.lock --no-deps --disable-pip
+boto3==1.44.23
+botocore==1.44.23
+jmespath==1.1.0
+python-dateutil==2.9.0.post0
+s3transfer==0.19.3
+six==1.17.0
+urllib3==2.8.0
