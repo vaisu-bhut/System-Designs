@@ -25,7 +25,10 @@ Artillery timeout 180 s) is what our gauntlet's `class-*`, `containment` and
 Run from the `capstone-llm-serving` folder in PowerShell. The stack was torn
 down overnight, so the ALB URL is new.
 
-1. Start Docker Desktop (`explorer.exe "$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe"`), wait until it is running.
+1. Start Docker Desktop and wait until it says it is running. (On the PC it
+   was installed per user: `explorer.exe "$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe"`.
+   On another machine, start it from the Start menu or Applications. A new
+   machine needs the tools in the README's "Demo day from a fresh machine" first.)
 2. Deploy with 15 inference tasks (about 10 minutes):
    ```
    cd cdk; cdk deploy --app '..\.venv\Scripts\python.exe app.py' -c use_gpu=false -c model_bucket=info7375-models-vasu -c inference_count=15 --require-approval never --outputs-file ..\load-test\results\aws-outputs.json; cd ..

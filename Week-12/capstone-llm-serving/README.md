@@ -6,6 +6,9 @@ overflow and the GPU's failures, and a gateway in front of both makes sure
 that overload ends in a fast, polite refusal (429 with Retry-After) and
 never in a load balancer timeout.
 
+Presenting on 17 December from another machine? Start at
+[Demo day from a fresh machine](#demo-day-from-a-fresh-machine).
+
 ## Architecture
 
 ```
@@ -248,6 +251,106 @@ synthesizes the GPU, CPU-only and no-Redis variants and checks, among other thin
 - The inference pools accept traffic from the gateway only.
 - CloudFront sends the UI's security headers (the same CSP as the gateway),
   and a UI redeploy clears CloudFront's cache.
+
+## Demo day from a fresh machine
+
+This is how the stack was deployed on 16 December, written down for a laptop
+that has only this repo. It runs CPU only (the account has no GPU quota yet)
+with 15 inference tasks: 60 slots. The talk itself is in
+`presentation/SCRIPT.md`, and the day's order in `presentation/DEMO_SCRIPT.md`.
+
+**1. Tools, once.** The versions are what we used.
+
+| Tool | Version | Install, or check |
+|---|---|---|
+| Git | any | `git --version` |
+| Python | 3.12 or later (3.14) | `python --version` |
+| Node.js | 20 or later (24) | `node --version` |
+| AWS CDK CLI | 2.1151 | `npm install -g aws-cdk` |
+| AWS CLI v2 | 2.44 | `aws --version` |
+| Docker Desktop | running | builds the gateway and inference images |
+| Artillery | 2.0.34 | `npm install -g artillery@2.0.34`, only to re-run the class tests |
+
+The images are built for x86 (`linux/amd64`, pinned in `cdk/stack.py`), so an
+Apple Silicon Mac builds them too, more slowly, through emulation.
+
+**2. AWS credentials, once.** Run `aws configure` and type your own access
+key and secret (never commit them), region `us-east-1`, output `json`. Check
+with `aws sts get-caller-identity`. The account is already bootstrapped for
+CDK in us-east-1, so skip `cdk bootstrap`.
+
+**3. The code.**
+
+```powershell
+# first time only: git clone https://github.com/vaisu-bhut/System-Designs.git
+cd System-Designs; git pull; cd Week-12/capstone-llm-serving
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt      # macOS/Linux: .venv/bin/pip
+```
+
+The laptop needs no model file: each task copies it from the S3 bucket
+`info7375-models-vasu` (this account cannot read the class bucket), which is
+why every deploy passes `-c model_bucket=info7375-models-vasu`.
+
+**4. Deploy** (about 10 minutes the first time; Docker must be running).
+Windows PowerShell, from `capstone-llm-serving`:
+
+```powershell
+cd cdk; cdk deploy --app '..\.venv\Scripts\python.exe app.py' -c use_gpu=false -c model_bucket=info7375-models-vasu -c inference_count=15 --require-approval never --outputs-file ..\load-test\results\aws-outputs.json; cd ..
+```
+
+macOS or Linux:
+
+```bash
+cd cdk && cdk deploy --app '../.venv/bin/python app.py' -c use_gpu=false -c model_bucket=info7375-models-vasu -c inference_count=15 --require-approval never --outputs-file ../load-test/results/aws-outputs.json; cd ..
+```
+
+- Repeat every `-c` flag on every `cdk deploy` and `cdk destroy`. A missing
+  one silently goes back to its default: a GPU pool and one CPU task.
+- 15 tasks is the ceiling: the account's Fargate quota is 64 vCPUs, and each
+  inference task takes 4. A change to a running 15-task stack needs room for
+  the old and new tasks at once, so destroy and deploy instead of updating.
+- `aws-outputs.json` gets the URLs: `PublicAlbDns` for the TAs, `UiUrl` for
+  the live demo and for classmates, `DashboardUrl` for CloudWatch. It is
+  gitignored.
+
+**5. Measure, calibrate, test, send.** Follow `presentation/TA_SUBMISSION.md`,
+steps 3 to 7. Its commands are PowerShell. On macOS or Linux, set the target
+with:
+
+```bash
+export ALB_DNS=$(.venv/bin/python -c "import json; print(json.load(open('load-test/results/aws-outputs.json'))['LlmServingStack']['PublicAlbDns'])")
+```
+
+and use `.venv/bin/python` wherever it says `.venv\Scripts\python.exe`.
+
+**6. The Canvas upload** (`capstone-presentation-teams`): the ALB URL,
+`duration` and `arrivalCount` of both Artillery files, and the repo, zipped.
+The calibration rewrites both files, so commit first, then zip that commit
+(the zip then has LF line endings and nothing untracked):
+
+```powershell
+git add load-test
+git commit -m "Calibrated on the 15-task stack"
+cd ../..
+git -c core.autocrlf=false archive --format=zip --prefix=capstone-llm-serving/ -o capstone-llm-serving.zip HEAD:Week-12/capstone-llm-serving
+```
+
+**7. The deck.** Present from the claude.ai deck,
+https://claude.ai/artifact/4WF5BdquM9yVSa6Vu9gai5, signed in to the account
+that owns it. Edit the [bracketed] numbers there (slides 6, 14 and 18) and the
+names (slide 1). `presentation/Design-Claude.pptx` is a picture of each slide,
+so its bracketed numbers cannot be edited; after the edits, the deck page's
+Share › Export gives a current PowerPoint.
+
+**8. After class, tear it down** (about $3.13 an hour while it runs):
+
+```powershell
+cd cdk; cdk destroy --app '..\.venv\Scripts\python.exe app.py' -c use_gpu=false -c model_bucket=info7375-models-vasu -c inference_count=15 --force; cd ..
+```
+
+On macOS or Linux, use `'../.venv/bin/python app.py'`. Then check in the
+CloudFormation console that `LlmServingStack` is gone.
 
 ## Run and test locally
 

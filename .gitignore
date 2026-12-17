@@ -48,6 +48,8 @@ cdk.out/
 .cdk.staging/
 cdk.context.json
 *.asset.*
+# cdk deploy --outputs-file: names this account's resources, never commit it
+aws-outputs.json
 
 # --- Jupyter Notebook Checkpoints & Data ---
 .ipynb_checkpoints/
