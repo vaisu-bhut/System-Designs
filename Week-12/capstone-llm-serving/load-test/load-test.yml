@@ -1,14 +1,14 @@
-# COLLAPSE test: arrivals above what the system can serve. Rates from
-# scripts/calibrate_load_tests.py, predicted for the GPU + CPU fallback
-# stack from its SPEC defaults, before measurement.
+# COLLAPSE test: arrivals above what the system can serve. Rates set for
+# the 17 December deploy: CPU only, 15 Fargate tasks x 4 llama-server slots
+# = 60 slots.
 #
-#   gpu pool: 8 slots, 4.1 s per 200-token answer with all busy -> 1.94 requests/s
-#   cpu pool: 4 slots, 27.0 s per 200-token answer with all busy -> 0.15 requests/s
-#   max sustainable rate = sum of slots / seconds per answer = 2.09 requests/s
+#   measured on AWS, 16 December: about 0.11 answers/s per task with every
+#   slot busy (8 tasks: 0.837/s over 32 slots; 4 tasks: 0.455/s over 16)
+#   max sustainable rate = 15 x 0.11 = about 1.6 requests/s (37.5 s per
+#   200-token answer with all 60 slots busy)
 #
-# 375 arrivals over 60 s = 6.25 requests/s, 3.0x capacity. Little's Law:
-# 6.25/s x 4.1 s = about 26 gpu-pool slots needed; the system has 8 gpu + 4
-# cpu slots.
+# 288 arrivals over 60 s = 4.8 requests/s, 3.0x capacity. Little's Law:
+# 4.8/s x 37.5 s = about 180 slots needed; the system has 60.
 # Expect answers up to capacity and the rest turned away at once with 429 +
 # Retry-After. Never a 5xx, never a load balancer timeout.
 # arrivalCount, not arrivalRate: Artillery 2 needs a whole-number arrivalRate.
@@ -23,7 +23,7 @@ config:
   phases:
     - name: "collapse"
       duration: 60
-      arrivalCount: 375
+      arrivalCount: 288
   payload:
     path: "prompts.csv"
     fields:

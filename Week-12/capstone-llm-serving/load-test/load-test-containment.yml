@@ -1,14 +1,15 @@
 # CONTAINMENT test: arrivals well below what the system can serve. Rates
-# from scripts/calibrate_load_tests.py, predicted for the GPU + CPU fallback
-# stack from its SPEC defaults, before measurement.
+# set for the 17 December deploy: CPU only, 15 Fargate tasks x 4
+# llama-server slots = 60 slots.
 #
-#   gpu pool: 8 slots, 4.1 s per 200-token answer with all busy -> 1.94 requests/s
-#   cpu pool: 4 slots, 27.0 s per 200-token answer with all busy -> 0.15 requests/s
-#   max sustainable rate = sum of slots / seconds per answer = 2.09 requests/s
+#   measured on AWS, 16 December: about 0.11 answers/s per task with every
+#   slot busy (8 tasks: 0.837/s over 32 slots; 4 tasks: 0.455/s over 16)
+#   max sustainable rate = 15 x 0.11 = about 1.6 requests/s (37.5 s per
+#   200-token answer with all 60 slots busy)
 #
-# 250 arrivals over 240 s = 1.04 requests/s, 50% of capacity: the queue
-# stays near zero. Little's Law: 1.04/s x 4.1 s = at most 4.3 of the 8 gpu
-# slots busy.
+# 192 arrivals over 240 s = 0.8 requests/s, 50% of capacity: the queue
+# stays near zero. Little's Law: 0.8/s x 37.5 s = about 30 of the 60 slots
+# busy.
 # Expect every request answered (200).
 # arrivalCount, not arrivalRate: Artillery 2 needs a whole-number arrivalRate.
 #
@@ -22,7 +23,7 @@ config:
   phases:
     - name: "containment"
       duration: 240
-      arrivalCount: 250
+      arrivalCount: 192
   payload:
     path: "prompts.csv"
     fields:
