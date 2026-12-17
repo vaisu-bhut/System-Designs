@@ -1,0 +1,42 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-aws-fix\\fixed-100.json",
+  "sampled": {
+    "peak_busy": 16,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {},
+  "drain": {
+    "gateways": 2,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 31
+  },
+  "why": [],
+  "seconds": 163.90033650398254,
+  "artillery": {
+    "run": "fixed-100",
+    "requests": 6000,
+    "ok": 57,
+    "shed": 5943,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 49.528800000000004,
+      "p95": 81.6606,
+      "max": 82.819
+    },
+    "refused_s": {
+      "median": 0.037,
+      "p95": 0.0461,
+      "max": 0.326
+    },
+    "started_ms": 1797474534739,
+    "ended_ms": 1797474660567
+  }
+}

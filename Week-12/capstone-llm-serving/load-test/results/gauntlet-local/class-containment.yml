@@ -1,0 +1,46 @@
+{
+  "config": {
+    "target": "http://localhost:8000",
+    "http": {
+      "timeout": 180
+    },
+    "phases": [
+      {
+        "name": "containment",
+        "duration": 24,
+        "arrivalCount": 1
+      }
+    ],
+    "payload": {
+      "path": "prompts.csv",
+      "fields": [
+        "prompt"
+      ],
+      "order": "sequence",
+      "skipHeader": true
+    }
+  },
+  "scenarios": [
+    {
+      "name": "class chat",
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "{{ prompt }}"
+                }
+              ],
+              "max_tokens": 200,
+              "stream": false,
+              "user_id": "artillery"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

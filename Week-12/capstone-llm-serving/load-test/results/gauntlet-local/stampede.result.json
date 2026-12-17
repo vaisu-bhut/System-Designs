@@ -1,0 +1,42 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-local\\stampede.json",
+  "sampled": {
+    "peak_busy": 3,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {},
+  "drain": {
+    "gateways": 1,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 0
+  },
+  "why": [],
+  "seconds": 42.553807497024536,
+  "artillery": {
+    "run": "stampede",
+    "requests": 30,
+    "ok": 5,
+    "shed": 25,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 13.2303,
+      "p95": 17.8592,
+      "max": 35.302
+    },
+    "refused_s": {
+      "median": 0.001,
+      "p95": 0.002,
+      "max": 0.005
+    },
+    "started_ms": 1797467975256,
+    "ended_ms": 1797468010626
+  }
+}

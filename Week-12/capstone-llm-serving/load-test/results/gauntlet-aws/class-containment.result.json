@@ -1,0 +1,38 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-aws\\class-containment.json",
+  "sampled": {
+    "peak_busy": 1,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {},
+  "drain": {
+    "gateways": 2,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 0
+  },
+  "why": [],
+  "seconds": 261.7668106555939,
+  "artillery": {
+    "run": "class-containment",
+    "requests": 12,
+    "ok": 12,
+    "shed": 0,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 12.9683,
+      "p95": 16.486099999999997,
+      "max": 16.673
+    },
+    "refused_s": null,
+    "started_ms": 1797468434800,
+    "ended_ms": 1797468667911
+  }
+}

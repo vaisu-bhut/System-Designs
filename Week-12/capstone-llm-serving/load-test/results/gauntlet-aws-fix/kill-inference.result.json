@@ -1,0 +1,40 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-aws-fix\\kill-inference.json",
+  "sampled": {
+    "peak_busy": 10,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {},
+  "chaos_victim": "arn:aws:ecs:us-east-1:ACCOUNT:task/LlmServingStack-ClusterEB0386A7-BSuqM4pJw3Ln/60550605ca1e43069f4b20998b60e7bd",
+  "recovery_s": 2.41047739982605,
+  "drain": {
+    "gateways": 2,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 0
+  },
+  "why": [],
+  "seconds": 272.3480865955353,
+  "artillery": {
+    "run": "kill-inference",
+    "requests": 77,
+    "ok": 77,
+    "shed": 0,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 26.6432,
+      "p95": 38.9605,
+      "max": 40.081
+    },
+    "refused_s": null,
+    "started_ms": 1797475683040,
+    "ended_ms": 1797475942825
+  }
+}

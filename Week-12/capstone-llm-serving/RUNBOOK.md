@@ -11,12 +11,14 @@ step 6 also shows PowerShell.
 | A day or two before: rehearsal | 1-10, then 12 | about 2 h | about $3 |
 | Demo day, 60 min before | 5, 6, 7 | 15-25 min (images are already in ECR from the rehearsal) | |
 | 20 min before | 8: calibrate, send the numbers to the TA | 10 min | |
-| The presentation | 9 (`presentation/DEMO_SCRIPT.md`) | 15 min | |
+| The presentation | 9 (`presentation/SCRIPT.md`; run sheet in `presentation/DEMO_SCRIPT.md`) | 12 min + 3 min questions | |
 | Right after | 12 | 15 min | |
 
 The stack costs about $1.40 an hour plus the ECS Managed Instances fee for the
-GPU instance (README, "Deploy"). Rehearsal plus demo day is well under $10. Never
-leave it up overnight: that is about $35 a day.
+GPU instance (README, "Deploy"). CPU only with 15 inference tasks
+(`-c use_gpu=false -c inference_count=15`, as on 17 December) it is about
+$3.13 an hour. Rehearsal plus demo day is well under $20. Never leave it up
+overnight.
 
 ## 1. Tools
 
@@ -184,7 +186,9 @@ deployment or with a pool down: repeat from 1.
 
 ## 9. The demo
 
-Follow `presentation/DEMO_SCRIPT.md`. Its live failure is break scenario G:
+The talk is slides only: the words are in `presentation/SCRIPT.md` and the
+day's run sheet in `presentation/DEMO_SCRIPT.md`. To show a pool failing (for
+a rehearsal, or a question, with the GPU pool deployed), use break scenario G:
 
 ```
 python scripts/break_scenarios.py run G      # stops the GPU task, then watches the pools

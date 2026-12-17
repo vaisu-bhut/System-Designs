@@ -1,0 +1,96 @@
+{
+  "config": {
+    "target": "http://localhost:8000",
+    "http": {
+      "timeout": 180
+    },
+    "phases": [
+      {
+        "name": "warm-up",
+        "duration": 60,
+        "arrivalCount": 25
+      },
+      {
+        "name": "ramp 1/6",
+        "duration": 20.0,
+        "arrivalCount": 15
+      },
+      {
+        "name": "ramp 2/6",
+        "duration": 20.0,
+        "arrivalCount": 27
+      },
+      {
+        "name": "ramp 3/6",
+        "duration": 20.0,
+        "arrivalCount": 40
+      },
+      {
+        "name": "ramp 4/6",
+        "duration": 20.0,
+        "arrivalCount": 52
+      },
+      {
+        "name": "ramp 5/6",
+        "duration": 20.0,
+        "arrivalCount": 65
+      },
+      {
+        "name": "ramp 6/6",
+        "duration": 20.0,
+        "arrivalCount": 77
+      },
+      {
+        "name": "peak",
+        "duration": 180,
+        "arrivalCount": 753
+      },
+      {
+        "name": "ramp down 1/3",
+        "duration": 20.0,
+        "arrivalCount": 70
+      },
+      {
+        "name": "ramp down 2/3",
+        "duration": 20.0,
+        "arrivalCount": 44
+      },
+      {
+        "name": "ramp down 3/3",
+        "duration": 20.0,
+        "arrivalCount": 17
+      }
+    ],
+    "payload": {
+      "path": "prompts.csv",
+      "fields": [
+        "prompt"
+      ],
+      "order": "sequence",
+      "skipHeader": true
+    }
+  },
+  "scenarios": [
+    {
+      "name": "class chat",
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "{{ prompt }}"
+                }
+              ],
+              "max_tokens": 200,
+              "stream": false,
+              "user_id": "artillery"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

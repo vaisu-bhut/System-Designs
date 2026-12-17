@@ -1,0 +1,38 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-local\\containment.json",
+  "sampled": {
+    "peak_busy": 2,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {},
+  "drain": {
+    "gateways": 1,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 0
+  },
+  "why": [],
+  "seconds": 45.069021224975586,
+  "artillery": {
+    "run": "containment",
+    "requests": 4,
+    "ok": 4,
+    "shed": 0,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 6.0647,
+      "p95": 6.3122,
+      "max": 18.542
+    },
+    "refused_s": null,
+    "started_ms": 1797467776349,
+    "ended_ms": 1797467806893
+  }
+}

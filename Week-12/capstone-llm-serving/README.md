@@ -323,7 +323,9 @@ scripts/                 seed.py, measure_throughput.py, break_scenarios.py (A-G
                          calibrate_load_tests.py, summarize_artillery.py
 load-test/               Artillery files; results/ holds measurements, numbers
                          sheets and the before/after report
-presentation/            DEMO_SCRIPT.md (the timed talk), DEFEND.md (questions and
+presentation/            SCRIPT.md (the talk, split between two presenters),
+                         DEMO_SCRIPT.md (the day's run sheet), TA_SUBMISSION.md,
+                         Design-Claude.pptx (the deck), DEFEND.md (questions and
                          answers with evidence), SLIDES.md (outline, notes and
                          the link to the deck)
 RUNBOOK.md               deploy, calibrate, demo and tear down, step by step

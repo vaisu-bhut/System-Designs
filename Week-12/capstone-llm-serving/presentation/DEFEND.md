@@ -7,8 +7,11 @@ Defend questions.
 Measured numbers:
 - **The laptop** (8-core Ryzen, CPU only, 4 slots): `load-test/results/README.md`
   and `numbers-local.md`.
-- **The cloud:** `numbers-aws.md` after the deploy. Until then the predicted
-  values are in `numbers-predicted.md`.
+- **The cloud, 16 December** (CPU only, 8 and then 4 Fargate tasks): the
+  gauntlet in `gauntlet-aws/summary.md` and, after the fixes,
+  `gauntlet-aws-fix/summary.md`: 11,567 requests at the ALB, 0 × 5xx.
+- **The cloud, 17 December** (15 tasks): `numbers-aws.md` after the morning's
+  calibration. The estimates are in `numbers-predicted.md`.
 
 ## Capacity and latency
 
@@ -70,7 +73,11 @@ Measured numbers:
 - The CPU pool is cheap redundancy: a second GPU would double the bill to
   survive a failure that lasts minutes.
 - While the GPU is down, capacity falls to 0.15/s, so most traffic is turned
-  away with 429. It is not lost to timeouts. We show this live (scenario G).
+  away with 429. It is not lost to timeouts (scenario G, appendix slide 27).
+- Today it runs CPU only: the account's GPU quota is 0 and our request of 16
+  December is still open. `-c use_gpu=false -c inference_count=15` gives 60
+  CPU slots, about [1.6] answers a second. On AWS a busy Fargate task gave
+  about 0.11 answers a second, under the 0.15 estimate.
 
 **Why 2B and not 4B?**
 - The project specifies Qwen3.5-2B Q4_K_M.
@@ -252,8 +259,11 @@ Measured numbers:
 ## Cost
 
 **What does it cost?**
-- About $1.40 an hour plus the ECS Managed Instances fee for the g5.xlarge. The
-  README has the breakdown.
+- Today, CPU only with 15 inference tasks: about $3.13 an hour ($2.96 for the
+  Fargate pool, $0.05 for the two gateways, $0.12 for the NAT, the two ALBs
+  and Redis). At full load that is about $0.0005 an answer.
+- With the GPU design: about $1.40 an hour plus the ECS Managed Instances fee
+  for the g5.xlarge. The README has the breakdown.
 - At full load, an answer of 200 tokens costs about $0.00015 of GPU time and
   $0.0004 of CPU time.
 - A 10-hour demo day is about $20 of the $100-130 budget.

@@ -1,0 +1,38 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-aws\\class-collapse.json",
+  "sampled": {
+    "peak_busy": 10,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {},
+  "drain": {
+    "gateways": 2,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 0
+  },
+  "why": [],
+  "seconds": 93.11510825157166,
+  "artillery": {
+    "run": "class-collapse",
+    "requests": 30,
+    "ok": 30,
+    "shed": 0,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 17.8592,
+      "p95": 30.0403,
+      "max": 30.597
+    },
+    "refused_s": null,
+    "started_ms": 1797468678460,
+    "ended_ms": 1797468760978
+  }
+}

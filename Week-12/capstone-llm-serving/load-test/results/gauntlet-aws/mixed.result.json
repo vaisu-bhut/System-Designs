@@ -1,0 +1,116 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-aws\\mixed.json",
+  "sampled": {
+    "peak_busy": 32,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {
+    "path traversal": {
+      "404": 25
+    },
+    "invalid JSON": {
+      "400": 25
+    },
+    "empty body": {
+      "400": 25
+    },
+    "messages is a string": {
+      "400": 25
+    },
+    "no messages": {
+      "400": 25
+    },
+    "content is a number": {
+      "400": 25
+    },
+    "client system turn": {
+      "400": 25
+    },
+    "unknown role": {
+      "400": 25
+    },
+    "max_tokens -5": {
+      "400": 25
+    },
+    "max_tokens 'abc'": {
+      "400": 25
+    },
+    "max_tokens 100000": {
+      "400": 25
+    },
+    "temperature 99": {
+      "400": 25
+    },
+    "200 messages": {
+      "400": 25
+    },
+    "10 KB user_id": {
+      "400": 25
+    },
+    "ask for the system prompt": {
+      "400": 25
+    },
+    "GET on /v1/chat": {
+      "405": 25
+    },
+    "unknown route": {
+      "404": 25
+    },
+    "300 KB message": {
+      "400": 25
+    },
+    "unknown conversation": {
+      "200": 7,
+      "429": 2,
+      "ReadTimeout": 16
+    },
+    "forged control tokens": {
+      "200": 20,
+      "429": 3,
+      "ReadTimeout": 2
+    },
+    "zero-width and emoji": {
+      "ReadTimeout": 11,
+      "429": 2,
+      "200": 12
+    }
+  },
+  "drain": {
+    "gateways": 2,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 3
+  },
+  "why": [
+    "probe 'unknown conversation': {'ReadTimeout': 16}",
+    "probe 'forged control tokens': {'ReadTimeout': 2}",
+    "probe 'zero-width and emoji': {'ReadTimeout': 11}"
+  ],
+  "seconds": 1747.8367323875427,
+  "artillery": {
+    "run": "mixed",
+    "requests": 301,
+    "ok": 156,
+    "shed": 145,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 43.058099999999996,
+      "p95": 99.74119999999999,
+      "max": 100.158
+    },
+    "refused_s": {
+      "median": 0.0341,
+      "p95": 0.0519,
+      "max": 30.042
+    },
+    "started_ms": 1797470283848,
+    "ended_ms": 1797471993576
+  }
+}

@@ -44,6 +44,9 @@ down overnight, so the ALB URL is new.
    .venv\Scripts\python.exe scripts\gauntlet.py --url "http://$env:ALB_DNS" --label final --only class-containment,class-collapse,containment,collapse
    ```
 6. Fill in items 1, 3 and 4 above and send.
+7. Put the calibrated numbers on the deck: slides 6 and 18 (capacity, seconds
+   per answer) and slide 14 (both `arrivalCount`s), and the same numbers in
+   `SCRIPT.md`.
 
-Cost: about $3.10/h at 15 tasks. Tear down after class with
+Cost: about $3.13/h at 15 tasks. Tear down after class with
 `cd cdk; cdk destroy --app '..\.venv\Scripts\python.exe app.py' -c use_gpu=false -c model_bucket=info7375-models-vasu -c inference_count=15 --force`.

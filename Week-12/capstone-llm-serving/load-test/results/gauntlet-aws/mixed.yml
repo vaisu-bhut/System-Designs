@@ -1,0 +1,196 @@
+{
+  "config": {
+    "target": "http://localhost:8000",
+    "http": {
+      "timeout": 180
+    },
+    "phases": [
+      {
+        "name": "mixed",
+        "duration": 180,
+        "arrivalCount": 301
+      }
+    ],
+    "payload": {
+      "path": "prompts.csv",
+      "fields": [
+        "prompt"
+      ],
+      "order": "sequence",
+      "skipHeader": true
+    }
+  },
+  "scenarios": [
+    {
+      "name": "short chat, many users",
+      "weight": 30,
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "{{ prompt }}"
+                }
+              ],
+              "max_tokens": 200,
+              "stream": false,
+              "user_id": "u-{{ $randomNumber(1, 400) }}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "streaming",
+      "weight": 20,
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "{{ prompt }}"
+                }
+              ],
+              "max_tokens": 200,
+              "stream": true,
+              "user_id": "u-{{ $randomNumber(1, 400) }}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "multi-turn",
+      "weight": 15,
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "What is a circuit breaker?"
+                },
+                {
+                  "role": "assistant",
+                  "content": "It stops calls to a failing dependency."
+                },
+                {
+                  "role": "user",
+                  "content": "And when does it close again?"
+                },
+                {
+                  "role": "assistant",
+                  "content": "After a cool-down, if a test call succeeds."
+                },
+                {
+                  "role": "user",
+                  "content": "{{ prompt }}"
+                }
+              ],
+              "max_tokens": 200,
+              "stream": false,
+              "user_id": "u-{{ $randomNumber(1, 400) }}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "long prompt",
+      "weight": 10,
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Paragraph 1: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 2: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 3: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 4: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 5: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 6: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 7: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 8: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 9: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 10: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 11: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 12: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 13: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 14: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 15: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 16: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 17: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 18: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 19: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses. Paragraph 20: a load balancer spreads requests over healthy targets, a queue absorbs bursts, a circuit breaker stops calls to a failing dependency, and back-pressure tells clients to slow down before the system collapses.\n\nSummarize the paragraphs above in one sentence."
+                }
+              ],
+              "max_tokens": 200,
+              "stream": false,
+              "user_id": "u-{{ $randomNumber(1, 400) }}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1,024-token answer",
+      "weight": 10,
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Write a long, detailed essay on distributed consensus."
+                }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "user_id": "u-{{ $randomNumber(1, 400) }}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cache stampede",
+      "weight": 10,
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "What is a cache stampede?"
+                }
+              ],
+              "max_tokens": 200,
+              "stream": false,
+              "user_id": "u-{{ $randomNumber(1, 400) }}",
+              "use_cache": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "one heavy user",
+      "weight": 5,
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "{{ prompt }}"
+                }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "user_id": "heavy-user"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

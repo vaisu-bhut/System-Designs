@@ -1,0 +1,42 @@
+{
+  "artillery_exit": 0,
+  "report": "C:\\Users\\rajadi\\Nuclear Codes\\DevOps\\System-Designs\\Week-12\\capstone-llm-serving\\load-test\\results\\gauntlet-aws\\ramp.json",
+  "sampled": {
+    "peak_busy": 32,
+    "peak_upstream_waiting": 0
+  },
+  "probes": {},
+  "drain": {
+    "gateways": 2,
+    "busy": 0,
+    "queued": 0,
+    "upstream_busy": 0,
+    "upstream_waiting": 0,
+    "ok": true,
+    "seconds": 0
+  },
+  "why": [],
+  "seconds": 486.4049868583679,
+  "artillery": {
+    "run": "ramp",
+    "requests": 1185,
+    "ok": 405,
+    "shed": 780,
+    "other_4xx": 0,
+    "server_errors": 0,
+    "client_failures": 0,
+    "errors": {},
+    "answered_s": {
+      "median": 50.5294,
+      "p95": 70.992,
+      "max": 73.38
+    },
+    "refused_s": {
+      "median": 0.0341,
+      "p95": 0.0519,
+      "max": 30.046
+    },
+    "started_ms": 1797469160713,
+    "ended_ms": 1797469636387
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "config": {
+    "target": "http://localhost:8000",
+    "http": {
+      "timeout": 180
+    },
+    "phases": [
+      {
+        "name": "hour 00",
+        "duration": 12,
+        "arrivalCount": 3
+      },
+      {
+        "name": "hour 01",
+        "duration": 12,
+        "arrivalCount": 2
+      },
+      {
+        "name": "hour 02",
+        "duration": 12,
+        "arrivalCount": 2
+      },
+      {
+        "name": "hour 03",
+        "duration": 12,
+        "arrivalCount": 3
+      },
+      {
+        "name": "hour 04",
+        "duration": 12,
+        "arrivalCount": 3
+      },
+      {
+        "name": "hour 05",
+        "duration": 12,
+        "arrivalCount": 5
+      },
+      {
+        "name": "hour 06",
+        "duration": 12,
+        "arrivalCount": 11
+      },
+      {
+        "name": "hour 07",
+        "duration": 12,
+        "arrivalCount": 23
+      },
+      {
+        "name": "hour 08",
+        "duration": 12,
+        "arrivalCount": 37
+      },
+      {
+        "name": "hour 09",
+        "duration": 12,
+        "arrivalCount": 40
+      },
+      {
+        "name": "hour 10",
+        "duration": 12,
+        "arrivalCount": 36
+      },
+      {
+        "name": "hour 11",
+        "duration": 12,
+        "arrivalCount": 33
+      },
+      {
+        "name": "hour 12",
+        "duration": 12,
+        "arrivalCount": 28
+      },
+      {
+        "name": "hour 13",
+        "duration": 12,
+        "arrivalCount": 34
+      },
+      {
+        "name": "hour 14",
+        "duration": 12,
+        "arrivalCount": 38
+      },
+      {
+        "name": "hour 15",
+        "duration": 12,
+        "arrivalCount": 38
+      },
+      {
+        "name": "hour 16",
+        "duration": 12,
+        "arrivalCount": 32
+      },
+      {
+        "name": "hour 17",
+        "duration": 12,
+        "arrivalCount": 29
+      },
+      {
+        "name": "hour 18",
+        "duration": 12,
+        "arrivalCount": 16
+      },
+      {
+        "name": "hour 19",
+        "duration": 12,
+        "arrivalCount": 13
+      },
+      {
+        "name": "hour 20",
+        "duration": 12,
+        "arrivalCount": 11
+      },
+      {
+        "name": "hour 21",
+        "duration": 12,
+        "arrivalCount": 9
+      },
+      {
+        "name": "hour 22",
+        "duration": 12,
+        "arrivalCount": 5
+      },
+      {
+        "name": "hour 23",
+        "duration": 12,
+        "arrivalCount": 2
+      }
+    ],
+    "payload": {
+      "path": "prompts.csv",
+      "fields": [
+        "prompt"
+      ],
+      "order": "sequence",
+      "skipHeader": true
+    }
+  },
+  "scenarios": [
+    {
+      "name": "class chat",
+      "flow": [
+        {
+          "post": {
+            "url": "/v1/chat",
+            "json": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "{{ prompt }}"
+                }
+              ],
+              "max_tokens": 200,
+              "stream": false,
+              "user_id": "artillery"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
