@@ -228,8 +228,12 @@ Measured numbers:
 - We use layers, because none of them is enough alone:
   - an input filter: one compiled pattern set over normalized text, with
     zero-width characters stripped;
-  - an output filter: a rolling window that catches the secret even with spaces
-    or dashes between its characters;
+  - an output guard on both the answer and the reasoning: it holds back any
+    text that could be the start of the secret and replaces a full match with
+    `[redacted]`, so not one character of it is sent. Spaces, dashes,
+    fullwidth letters and base64 count. (The first version stopped the answer
+    once the secret appeared, by which time most of it had streamed, and did
+    not check the reasoning at all: a live test leaked it there 4 times in 4.);
   - the marker neutralization above.
 - The real fix is architectural: keep the secret out of the model's context.
 

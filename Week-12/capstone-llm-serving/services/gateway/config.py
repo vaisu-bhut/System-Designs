@@ -85,7 +85,12 @@ class Settings:
     read_timeout_s: float = 60.0          # max silence between upstream chunks
 
     # Admission control and deadlines (seconds)
-    queue_max_wait_s: float = 30.0        # longest a request may wait for a slot
+    queue_max_wait_s: float = 30.0        # admit only if the predicted wait is at most this
+    # Once admitted, a request keeps its place for up to queue_grace x
+    # queue_max_wait_s (a JSON one only while it can still finish by its
+    # deadline): the prediction uses average speeds, slow answers make the
+    # start slip, and a late start beats a 429 after the client already waited.
+    queue_grace: float = 2.0
     # Non-streaming: total time budget. MUST stay below the load balancer's
     # idle timeout (no bytes flow until the JSON answer is ready). The default
     # is safe with the ALB default of 60 s; raise both together.
@@ -163,6 +168,7 @@ def load_settings() -> Settings:
         connect_timeout_s=_float("INFERENCE_CONNECT_TIMEOUT_S", 2.0),
         read_timeout_s=_float("INFERENCE_READ_TIMEOUT_S", 60.0),
         queue_max_wait_s=_float("QUEUE_MAX_WAIT_S", 30.0),
+        queue_grace=max(1.0, _float("QUEUE_GRACE", 2.0)),
         request_deadline_s=_float("REQUEST_DEADLINE_S", 50.0),
         cdn_deadline_s=_float("CDN_DEADLINE_S", 50.0),
         deadline_safety=max(1.0, _float("DEADLINE_SAFETY", 1.15)),

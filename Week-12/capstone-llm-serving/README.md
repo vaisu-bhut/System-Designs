@@ -43,9 +43,9 @@ With `-c use_gpu=false` there is only the CPU pool (no GPU quota needed).
 | Fit the conversation into the context window: drop the oldest turns, keep room for the answer | 400 `context_length_exceeded` only if the newest message alone does not fit |
 | Opt-in response cache, identical requests coalesced | |
 | Admission: predict this request's wait and service time in every pool, pick the pool that finishes it first | 429 `overloaded` + Retry-After, at once |
-| Wait in the gateway's fair queue (streaming clients see their position) | 429 if no slot came in time |
+| Wait in the gateway's fair queue (streaming clients see their position). Admission predicts from average speeds; when slow answers make the start slip, an admitted request keeps its place for up to `QUEUE_GRACE` (2) x `QUEUE_MAX_WAIT_S`, a JSON one only while it can still finish by its deadline | 429 only if no slot came even then |
 | Stream from llama-server; a crash before or during the answer restarts it on another pool | 503 + Retry-After only if no pool is reachable at all |
-| Output safety check on the streamed text | answer stopped |
+| Output guard on the streamed answer and reasoning: the secret is replaced with `[redacted]` before any of it is sent (a possible start is held back; spaced, dashed, fullwidth and base64 forms count) | the answer goes on; `redacted` counts the replacements |
 | Settle the token budget with llama-server's real count (refund what was not used, charge an overrun), metrics (Prometheus + CloudWatch EMF), save the turn, telemetry to SQS | |
 
 How the prediction works:
@@ -134,7 +134,7 @@ third-party code. CloudFront serves it from S3; locally the gateway serves it.
   | 429 overloaded or rate limited | The reason, then an automatic retry after Retry-After (countdown, 3 tries), Retry now, Cancel |
   | A pool crashes mid-answer | "The GPU pool failed mid-answer. Starting over on CPU…", then "Recovered: …" |
   | No pool reachable | "The model is unavailable right now", automatic retry |
-  | Safety filter | Which filter stopped it (input or output), no retry |
+  | Safety filter | The input filter's reason, no retry (the output guard never stops an answer: it redacts) |
   | Long conversation | "3 older messages were left out to fit the context window" |
   | Length limit | "Stopped at the 512-token length limit. Continue" |
 
@@ -253,7 +253,7 @@ synthesizes the GPU, CPU-only and no-Redis variants and checks, among other thin
 
 ```
 llama-server --model models/Qwen3.5-2B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 \
-  --parallel 4 --ctx-size 8192 --metrics --jinja --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0
+  --parallel 4 --ctx-size 8192 --cache-ram 0 --metrics --jinja --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0
 docker compose up -d --build     # gateway :8000 (+ UI), ALB stand-in :8081
 python -m pytest tests/          # unit, end-to-end and stack tests
 ```

@@ -17,7 +17,8 @@ the gateway itself never answers with an unplanned 5xx):
        - failure before the first token: retry once on another pool
        - client hangs up: generation is cancelled, the slot is freed
        - non-streaming answer near its deadline: return what is done
-  9. Rolling output safety check on the streamed text
+  9. Output guard on the streamed answer and reasoning: a secret is replaced
+     with [redacted] before any of it is sent (a possible start is held back)
  10. Refund unused tokens, record metrics (Prometheus + CloudWatch EMF),
      save the turn, emit telemetry to SQS (fire and forget)
 
@@ -344,6 +345,7 @@ class Job:
         self.timings: Optional[dict] = None
         self.finish_reason: Optional[str] = None
         self.blocked: Optional[str] = None
+        self.redactions = 0                  # secrets replaced by the output guard
         self.cached = False
         self.coalesced = False
         self.status = 200
@@ -424,6 +426,7 @@ class Job:
             "prompt_tokens_est": self.prompt_tokens,
             "prompt_tokens": self.exact_prompt_tokens,
             "context_dropped": self.context_dropped,
+            "redacted": self.redactions,
         }
 
 
@@ -446,6 +449,15 @@ async def admit_and_enter(job: Job, exclude: Tuple[str, ...] = ()) -> Tuple[Admi
             await asyncio.sleep(0.5)
 
 
+def note_redaction(job: Job, stream: str, reason: str) -> None:
+    """The output guard replaced a secret: the answer goes on without it."""
+    job.redactions += 1
+    metrics.emf(SafetyBlocks=1)
+    log(event="safety_redact", stage="output_" + stream, request_id=job.request_id, user_id=job.user,
+        reason=reason)
+    store.emit_event("safety_block", {"user_id": job.user, "reason": reason, "stage": "output_" + stream})
+
+
 async def run(job: Job, adm: Admission, ticket: Ticket) -> AsyncIterator[Tuple[str, Any]]:
     """Events: queued, start, thinking, delta, blocked, reset. Raises GatewayError or UpstreamError.
     Owns `ticket`: the slot (or place in line) is always given back."""
@@ -461,7 +473,7 @@ async def run(job: Job, adm: Admission, ticket: Ticket) -> AsyncIterator[Tuple[s
             lease = ticket.poll()
             while lease is None:
                 if adm.start_by - time.monotonic() <= 0:
-                    raise Overloaded("no decode slot became free within {:.0f}s".format(S.queue_max_wait_s),
+                    raise Overloaded("no decode slot became free in time; retry",
                                      retry_after=clamp_retry_after(max(ticket.eta_s(), 2.0)))
                 yield "queued", {"position": ticket.position(), "eta_s": round(ticket.eta_s(), 1)}
                 lease = await ticket.wait(min(S.heartbeat_s, adm.start_by - time.monotonic()))
@@ -471,7 +483,9 @@ async def run(job: Job, adm: Admission, ticket: Ticket) -> AsyncIterator[Tuple[s
             job.queue_s += lease.queued_s
             yield "start", {"pool": pool.name, "attempt": job.attempts, "queue_ms": round(lease.queued_s * 1000)}
 
-            checker = safety.new_output_checker()
+            # One guard per stream: the visible answer and the reasoning (which
+            # the UI shows too) are both checked before a character leaves.
+            guards = {"delta": safety.new_output_checker(), "thinking": safety.new_output_checker()}
             async with aclosing(stream_chat(client, pool.cfg.url, job.payload(), S.connect_timeout_s,
                                             S.read_timeout_s)) as chunks:
                 async for obj in chunks:
@@ -503,17 +517,22 @@ async def run(job: Job, adm: Admission, ticket: Ticket) -> AsyncIterator[Tuple[s
                             job.first_token_at = time.monotonic()
                         if kind == "thinking":
                             job.thinking_tokens += 1
-                        else:
-                            reason = checker.check_delta(text)
-                            if reason:
-                                job.blocked = reason
-                                job.finish_reason = "safety"
-                                yield "blocked", reason
-                                succeeded = True
-                                return
+                        text, reason = guards[kind].feed(text)
+                        if reason:
+                            note_redaction(job, kind, reason)
+                        if not text:
+                            continue        # held back until the next delta decides it
+                        if kind == "delta":
                             job.text_parts.append(text)
                         emitted = True
                         yield kind, text
+            for kind in ("thinking", "delta"):
+                rest = guards[kind].flush()
+                if rest:
+                    if kind == "delta":
+                        job.text_parts.append(rest)
+                    emitted = True
+                    yield kind, rest
             succeeded = True
             pool.record_success()
             first = None if lease.first_token_at is None else lease.first_token_at - lease.started_at
@@ -1182,6 +1201,7 @@ async def debug_config():
         "pools": sched.snapshot(),
         "inference_read_timeout_s": S.read_timeout_s,
         "queue_max_wait_s": S.queue_max_wait_s,
+        "queue_grace": S.queue_grace,
         "request_deadline_s": S.request_deadline_s,
         "retry_attempts": S.retry_attempts,
         "fair_queuing": S.fair_queuing,

@@ -42,7 +42,8 @@ MODES = ("ok", "error500", "loading", "drop_after", "hang")
 
 class FakeLlama:
     def __init__(self, slots=4, token_s=0.02, ttft_s=0.05, mode="ok", drop_after=5, text=None,
-                 thinking_tokens=3, crash_every=0, prompt_tokens_per_char=0.25, report_usage=True):
+                 thinking_tokens=3, crash_every=0, prompt_tokens_per_char=0.25, report_usage=True,
+                 thinking_text=None):
         self.slots = slots
         self.token_s = token_s
         self.ttft_s = ttft_s
@@ -51,6 +52,7 @@ class FakeLlama:
         self.crash_every = crash_every
         self.words = text.split(" ") if text else None
         self.thinking_tokens = thinking_tokens
+        self.thinking_words = thinking_text.split(" ") if thinking_text else None
         # Prose is ~4 characters per token; Qwen gives every digit its own (1.0).
         self.prompt_tokens_per_char = prompt_tokens_per_char
         # llama-server b12973 streams no "usage": the counts come in "timings".
@@ -127,8 +129,10 @@ class FakeLlama:
                         await asyncio.sleep(fake.ttft_s)
                         t1 = time.time()
                         for i in range(n_think):
+                            thought = "thought{} ".format(i) if fake.thinking_words is None else \
+                                fake.thinking_words[i % len(fake.thinking_words)] + " "
                             chunk = {"choices": [{"index": 0, "finish_reason": None,
-                                                  "delta": {"reasoning_content": "thought{} ".format(i)}}]}
+                                                  "delta": {"reasoning_content": thought}}]}
                             yield "data: {}\n\n".format(json.dumps(chunk))
                             await asyncio.sleep(fake.token_s)
                         finish = "length"

@@ -245,3 +245,13 @@ def test_class_construct_names_and_outputs_are_kept():
     for output in ("PublicAlbDns", "ClusterName", "GatewayServiceName", "InferenceServiceName",
                    "DashboardUrl", "UiUrl", "ArtilleryTarget", "CapacityUrl"):
         assert output in t["Outputs"], output
+
+
+def test_llama_server_runs_without_the_host_prompt_cache():
+    # Its 8192 MiB default filled the 8 GB task about 57 MB per prompt, evicted
+    # the memory-mapped model and slowed decoding to 0.2 tokens/s on Fargate.
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "services", "inference", "entrypoint.sh"), encoding="utf-8") as f:
+        script = f.read()
+    assert 'LLAMA_CACHE_RAM="${LLAMA_CACHE_RAM:-0}"' in script
+    assert '--cache-ram "${LLAMA_CACHE_RAM}"' in script

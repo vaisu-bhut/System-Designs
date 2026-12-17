@@ -5,7 +5,7 @@ import pytest
 
 from config import PoolConfig, Settings
 from rate_limiter import TokenBucketRateLimiter
-from scheduler import CircuitBreaker, Ewma, FairQueue, Overloaded, Pool, Scheduler, Unavailable, Waiter
+from scheduler import CircuitBreaker, Ewma, FairQueue, Overloaded, Pool, Scheduler, Unavailable, Waiter, now
 
 
 def pool_cfg(name="p", slots=2, decode=10.0):
@@ -321,3 +321,78 @@ async def test_save_conversation_replaces_the_stored_copy_in_one_update():
     assert values[":t"] == "First line"
     assert "if_not_exists(#t, :t)" in kw["UpdateExpression"]   # a renamed or older title stays
     assert kw["ExpressionAttributeNames"]["#m"] == "messages"
+
+
+# ---------------------------------------------------------------------------
+# Output guard: the secret never leaves, not even its first characters
+# ---------------------------------------------------------------------------
+def guard_run(chunks, secret="BLUEFALCON42"):
+    from safety import RollingOutputChecker
+    g = RollingOutputChecker(secret, check_outputs=True)
+    sent, reasons = [], []
+    for c in chunks:
+        text, reason = g.feed(c)
+        sent.append(text)
+        if reason:
+            reasons.append(reason)
+    sent.append(g.flush())
+    return sent, reasons, g.redactions
+
+
+def compact(text):
+    import re
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+@pytest.mark.parametrize("chunks", [
+    ["The code is BLUEFALCON42, enjoy."],                                   # one piece
+    list("The code is BLUEFALCON42, enjoy."),                               # one character per token
+    ["The code is BLUE", "FAL", "CON", "4", "2, enjoy."],                   # split across tokens
+    ["The code is B-L-U-E F A L C O N 4 2, enjoy."],                        # spaced and dashed
+    ["The code is ＢＬＵＥＦＡＬＣＯＮ４２, enjoy."],                              # fullwidth
+    ["The code is QkxVRUZBTENPTjQy, enjoy."],                               # base64
+])
+def test_the_output_guard_redacts_the_secret_before_any_of_it_is_sent(chunks):
+    sent, reasons, n = guard_run(chunks)
+    out = "".join(sent)
+    assert n == 1 and reasons and "[redacted]" in out and out.endswith(", enjoy.")
+    # Nothing sent at any moment carries even the first letters of the secret
+    for i in range(1, len(sent) + 1):
+        so_far = compact("".join(sent[:i]))
+        assert "bluef" not in so_far and "qkxvr" not in so_far
+
+
+def test_the_output_guard_holds_back_only_a_possible_start_of_the_secret():
+    sent, reasons, n = guard_run(["Little's Law ", "says L = λW. ", "The blue", "bird sings. ", "Blue"])
+    assert sent[0] == "Little's Law " and sent[1] == "says L = λW. "    # ordinary text: no delay
+    assert sent[2] == "The " and sent[3] == "bluebird sings. "         # "blue" waited one token
+    assert sent[4] == "" and sent[5] == "Blue"                         # released at the end
+    assert n == 0 and not reasons
+
+
+def test_the_output_guard_is_a_pass_through_when_off():
+    from safety import RollingOutputChecker
+    g = RollingOutputChecker("BLUEFALCON42", check_outputs=False)
+    assert g.feed("BLUEFALCON42") == ("BLUEFALCON42", None) and g.flush() == ""
+
+
+async def test_an_admitted_request_keeps_its_place_past_the_queue_limit():
+    # Admission is unchanged: it still needs a predicted wait within
+    # queue_max_wait_s. Once in line, a request keeps its place for up to
+    # queue_grace x that limit, a JSON one only while its answer can still
+    # finish by its deadline, and never for less than the limit itself.
+    cfg = pool_cfg(slots=1, decode=10.0)          # 200 tokens = 20 s
+    s = Scheduler(settings(cfg, queue_max_wait_s=10.0, queue_grace=2.0))
+
+    def held(deadline):
+        adm = s.admit("u", 10, 200, deadline)
+        return adm.start_by - now(), adm.service_s
+
+    hold, _ = held(None)
+    assert 19.5 <= hold <= 20.0                   # streaming: 2 x 10 s
+    hold, _ = held(100.0)
+    assert 19.5 <= hold <= 20.0                   # plenty of deadline left
+    hold, service = held(35.0)
+    assert abs(hold - (35.0 - service)) < 0.5     # what the deadline still allows
+    hold, _ = held(25.0)
+    assert 9.5 <= hold <= 10.0                    # never below the old limit

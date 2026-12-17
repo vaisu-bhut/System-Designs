@@ -14,7 +14,7 @@
 #
 # 1. Start llama-server on the host (Qwen3.5-2B Q4_K_M, as in class):
 #      llama-server --model models/Qwen3.5-2B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 \
-#        --parallel 4 --ctx-size 8192 --metrics --jinja \
+#        --parallel 4 --ctx-size 8192 --cache-ram 0 --metrics --jinja \
 #        --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0
 #    INFERENCE_SLOTS below MUST equal --parallel, and INFERENCE_CTX_PER_SLOT
 #    must equal --ctx-size / --parallel: the gateway sends each pool exactly as

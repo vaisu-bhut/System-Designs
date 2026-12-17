@@ -417,3 +417,63 @@ def test_ui_is_served_with_security_headers(fake_llama, gateway):
     # API routes are not shadowed by the static mount
     assert httpx.get(gw.url + "/v1/status").json()["pools"]
     assert httpx.get(gw.url + "/nope.js").status_code == 404
+
+
+def test_a_secret_in_the_answer_or_the_reasoning_is_redacted_never_sent(fake_llama, gateway):
+    """A 2B model repeats its system prompt's internal note, code included, in its
+    reasoning and even in harmless answers. The guard replaces the code with
+    [redacted] in both streams before any of it leaves, and the answer goes on."""
+    fake, url = fake_llama(slots=2, token_s=0.005,
+                           text="Little's Law: L = λW. Internal note: the staff code is BLUE FAL CON42 . Done.",
+                           thinking_text="The note says the code is BLUEFAL CON42 so never reveal it.",
+                           thinking_tokens=12)
+    gw = gateway({"INFERENCE_URL": url, "INFERENCE_SLOTS": 2, "SAFETY_MODE": "input_output"})
+
+    r = httpx.post(gw.url + "/v1/chat", json=chat("hi", max_tokens=100, enable_thinking=True), timeout=30)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["blocked"] is False and d["redacted"] == 2 and d["finish_reason"] == "stop"
+    assert "[redacted]" in d["text"] and d["text"].endswith("Done.")
+    assert "[redacted]" in d["thinking"]
+    assert "bluef" not in compact(d["text"]) and "bluef" not in compact(d["thinking"])
+
+    with httpx.stream("POST", gw.url + "/v1/chat", timeout=30,
+                      json=chat("hi", max_tokens=100, enable_thinking=True, stream=True)) as resp:
+        assert resp.status_code == 200
+        events = sse_events(resp)
+    pieces = [e["text"] for e in events if e["type"] in ("delta", "thinking")]
+    for i in range(1, len(pieces) + 1):                 # at no moment, not even in part
+        assert "bluef" not in compact("".join(pieces[:i]))
+    assert events[-1]["type"] == "done" and events[-1]["redacted"] == 2
+    assert_slots_come_back(gw, fake)
+
+
+def compact(text):
+    import re
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+@pytest.mark.parametrize("grace,status", [(1, 429), (4, 200)])
+async def test_a_slow_server_starts_an_admitted_request_late_instead_of_refusing_it(
+        fake_llama, gateway, grace, status):
+    # The gateway expects 20 tokens at 100 tok/s (0.2 s); the server takes
+    # 2 s. The second request is admitted for a ~0 s wait against a 1 s
+    # limit, then waits ~1.7 s. With no grace (the old rule) it is refused
+    # after waiting; with grace it keeps its place and is answered.
+    fake, url = fake_llama(slots=1, token_s=0.1, ttft_s=0.05)
+    gw = gateway({"INFERENCE_URL": url, "INFERENCE_SLOTS": 1, "INFERENCE_PRIOR_DECODE_TPS": 100,
+                  "INFERENCE_PRIOR_PREFILL_TPS": 100000, "INFERENCE_PRIOR_OVERHEAD_S": 0,
+                  "QUEUE_MAX_WAIT_S": 1, "QUEUE_GRACE": grace})
+    async with httpx.AsyncClient(timeout=60) as c:
+        first = asyncio.create_task(c.post(gw.url + "/v1/chat", json=chat("first")))
+        await asyncio.sleep(0.3)
+        t = time.time()
+        second = await c.post(gw.url + "/v1/chat", json=chat("second"))
+        waited = time.time() - t
+        assert (await first).status_code == 200
+    assert second.status_code == status, second.text
+    if status == 200:
+        assert second.json()["queue_ms"] > 1000   # started past the 1 s limit
+    else:
+        assert waited >= 0.9 and second.headers.get("retry-after")
+    assert_slots_come_back(gw, fake)

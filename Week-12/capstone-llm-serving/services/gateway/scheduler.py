@@ -720,7 +720,7 @@ class Scheduler:
                 best = (end, idx, pool, wait, service)
         if best is not None:
             _, _, pool, wait, service = best
-            return Admission(pool, wait, service, t + budget)
+            return Admission(pool, wait, service, t + self.hold_s(budget, deadline_s, service))
         if accepting == 0:
             raise Unavailable("no inference pool is available", retry_after=clamp_retry_after(
                 self.settings.breaker_open_s))
@@ -728,6 +728,23 @@ class Scheduler:
             raise Overloaded("the prompt does not fit any pool's context", retry_after=None)
         raise Overloaded("all inference slots are busy and the queue is full for your deadline",
                          retry_after=clamp_retry_after(soonest_ok))
+
+    def hold_s(self, budget: float, deadline_s: Optional[float], service_s: float) -> float:
+        """How long an admitted request keeps its place in line.
+
+        Admission promised a start within `budget`, predicted from average
+        speeds. On a busy server some answers run far slower than average
+        (Fargate, 200 tokens with every slot busy: 25 s at the median, 44 s at
+        p95), so the promise slips; refusing then would send a 429 after the
+        client already waited the whole budget. A late start is better: the
+        request keeps its place for queue_grace x budget, a non-streaming one
+        only while its answer can still finish by its deadline (if it overruns,
+        the gateway's own deadline returns what is done). Never less than
+        `budget`, so admission itself is unchanged."""
+        hold = budget * self.settings.queue_grace
+        if deadline_s is not None:
+            hold = min(hold, deadline_s - service_s)
+        return max(budget, hold)
 
     def enter(self, adm: Admission, user: str, prompt_tokens: int, max_tokens: int) -> Ticket:
         """Take a free slot now, or join the pool's queue."""

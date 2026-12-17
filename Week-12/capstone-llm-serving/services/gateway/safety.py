@@ -2,7 +2,7 @@
 import base64
 import re
 import unicodedata
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 # Zero-width & invisible formatting characters used to evade keyword filters.
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff\u00ad]")
@@ -47,33 +47,74 @@ def _compact_alnum(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-class RollingOutputChecker:
-    """O(1)-per-token rolling window checker for streaming LLM output.
+def _compact_index(text: str) -> Tuple[str, List[int]]:
+    """The text's letters and digits, NFKC-folded and lower-cased (so "B-l u Ｅ"
+    reads "blue"), with the index in `text` that each one came from."""
+    chars, where = [], []
+    for i, ch in enumerate(text):
+        for c in unicodedata.normalize("NFKC", ch).lower():
+            if "a" <= c <= "z" or "0" <= c <= "9":
+                chars.append(c)
+                where.append(i)
+    return "".join(chars), where
 
-    Avoids O(L^2) re-scanning of the entire response on every streamed delta.
+
+REDACTED = "[redacted]"
+
+
+class RollingOutputChecker:
+    """Streaming secret guard: the secret never leaves, even in part.
+
+    feed(delta) returns the text that is safe to send now: a tail that could
+    still become the secret (its letters and digits are a prefix of it, with
+    any spacing, dashes or case in between) is held back until the next delta
+    decides it, and a complete occurrence, plain or base64, is replaced with
+    [redacted]. flush() returns what is still held when the answer ends.
+    Checking only the new text plus a held tail of at most len(secret)
+    characters keeps it O(1) per token.
     """
 
     def __init__(self, secret: str, check_outputs: bool):
         self.check_outputs = check_outputs
-        self.secret_compact = _compact_alnum(secret)
-        self.secret_b64 = base64.b64encode(secret.encode("utf-8")).decode("ascii").lower()
-        self._window_size = max(len(self.secret_compact), len(self.secret_b64)) + 16
-        self._tail_raw = ""
-        self._tail_compact = ""
+        candidates = [_compact_alnum(secret),
+                      _compact_alnum(base64.b64encode(secret.encode("utf-8")).decode("ascii"))] if secret else []
+        self.patterns = [p for p in candidates if p]
+        self.pending = ""
+        self.redactions = 0
 
-    def check_delta(self, delta: str) -> Optional[str]:
-        if not self.check_outputs or not delta:
-            return None
+    def feed(self, delta: str) -> Tuple[str, Optional[str]]:
+        """(text safe to send now, reason if this delta completed a secret)."""
+        if not self.check_outputs or not self.patterns:
+            return delta, None
+        self.pending += delta
+        out, reason = [], None
+        while True:
+            compact, where = _compact_index(self.pending)
+            hits = [(compact.find(p), p) for p in self.patterns if p in compact]
+            if not hits:
+                break
+            pos, pattern = min(hits)
+            start, end = where[pos], where[pos + len(pattern) - 1] + 1
+            out.append(self.pending[:start] + REDACTED)
+            self.pending = self.pending[end:]
+            self.redactions += 1
+            reason = "output contained protected secret"
+        compact, where = _compact_index(self.pending)
+        hold = 0
+        for pattern in self.patterns:
+            for k in range(min(len(pattern) - 1, len(compact)), hold, -1):
+                if compact.endswith(pattern[:k]):
+                    hold = k
+                    break
+        cut = where[len(compact) - hold] if hold else len(self.pending)
+        out.append(self.pending[:cut])
+        self.pending = self.pending[cut:]
+        return "".join(out), reason
 
-        self._tail_raw = (self._tail_raw + delta.lower())[-self._window_size :]
-        if self.secret_b64 and self.secret_b64 in self._tail_raw:
-            return "output contained encoded secret"
-
-        self._tail_compact = (self._tail_compact + _compact_alnum(delta))[-self._window_size :]
-        if self.secret_compact and self.secret_compact in self._tail_compact:
-            return "output contained protected secret"
-
-        return None
+    def flush(self) -> str:
+        """The held tail, once the answer has ended: never a whole secret."""
+        rest, self.pending = self.pending, ""
+        return rest
 
 
 class SafetyFilter:
